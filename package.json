@@ -1,0 +1,22 @@
+{
+  "name": "lost-warrior",
+  "version": "1.0.0",
+  "description": "迷途勇士 - 2D平台跳跃动作闯关游戏",
+  "type": "module",
+  "scripts": {
+    "dev": "vite",
+    "build": "vite build",
+    "preview": "vite preview"
+  },
+  "dependencies": {
+    "vue": "^3.3.4",
+    "vue-router": "^4.2.5",
+    "phaser": "^3.70.0",
+    "@supabase/supabase-js": "^2.38.4"
+  },
+  "devDependencies": {
+    "@vitejs/plugin-vue": "^4.4.0",
+    "vite": "^5.0.0"
+  }
+}
+
