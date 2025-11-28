@@ -1,4 +1,4 @@
-import { PLAYER_CONFIG, STAT_KEYS, STAT_CONFIG } from '../../config/gameConfig'
+import { PLAYER_CONFIG } from '../../config/gameConfig'
 
 export class Player extends Phaser.Physics.Arcade.Sprite {
   constructor(scene, x, y, playerData) {
@@ -21,18 +21,19 @@ export class Player extends Phaser.Physics.Arcade.Sprite {
     this.defense = playerData.defense || PLAYER_CONFIG.defaultDefense
     this.speed = playerData.speed || PLAYER_CONFIG.speed
     this.jumpPower = PLAYER_CONFIG.jumpPower
-    this.healthRegen = 0
+    // 扩展属性
+    this.critRate = playerData.critRate || 5
+    this.critDamage = playerData.critDamage || 150
+    this.healthRegen = playerData.healthRegen || 0
+    this.attackSpeed = playerData.attackSpeed || 100
+    this.lifeSteal = playerData.lifeSteal || 0
+    this.damageReduction = playerData.damageReduction || 0
     this.currentWeapon = playerData.currentWeapon || 'sword'
     this.damageCooldown = 0 // 伤害冷却时间
     this.isAttacking = false // 攻击状态
     this.attackMultiplier = 1 // 攻击力倍数（用于临时增益）
     this.defenseMultiplier = 1 // 防御力倍数（用于临时增益）
     this.speedMultiplier = 1 // 速度倍数（用于临时增益）
-    this.statLevels = {
-      [STAT_KEYS.BRUTALITY]: 1,
-      [STAT_KEYS.TACTICS]: 1,
-      [STAT_KEYS.SURVIVAL]: 1
-    }
     
     // 创建精细的像素风格玩家图形
     this.createPlayerGraphics()
@@ -41,28 +42,7 @@ export class Player extends Phaser.Physics.Arcade.Sprite {
     this.createWeaponDisplay()
   }
 
-  applyStatSnapshot(runState) {
-    if (!runState?.stats) return
-    Object.keys(this.statLevels).forEach(key => {
-      this.statLevels[key] = runState.stats[key]?.level || this.statLevels[key]
-    })
-    const survival = this.statLevels[STAT_KEYS.SURVIVAL]
-    const brutality = this.statLevels[STAT_KEYS.BRUTALITY]
-    const tactics = this.statLevels[STAT_KEYS.TACTICS]
-    const survivalBonus = (survival - 1) * (STAT_CONFIG[STAT_KEYS.SURVIVAL].bonusPerLevel.health || 0)
-    this.maxHealth = PLAYER_CONFIG.maxHealth + survivalBonus
-    this.health = Math.min(this.maxHealth, this.health + survivalBonus)
-    const extraDefense = (survival - 1) * (STAT_CONFIG[STAT_KEYS.SURVIVAL].bonusPerLevel.defense || 0)
-    this.defense = PLAYER_CONFIG.defaultDefense + extraDefense
-    this.attack = PLAYER_CONFIG.defaultAttack + (brutality - 1) * 3
-    this.speed = PLAYER_CONFIG.speed + (tactics - 1) * 5
-    this.skillPower = 1 + (tactics - 1) * (STAT_CONFIG[STAT_KEYS.TACTICS].bonusPerLevel.skillDamage || 0)
-    this.cooldownBonus = (STAT_CONFIG[STAT_KEYS.TACTICS].bonusPerLevel.cooldown || 0) * (tactics - 1)
-  }
-
-  getStatLevel(statKey) {
-    return this.statLevels?.[statKey] || 1
-  }
+  // 属性系统已删除，直接使用playerData中的属性值
 
   createPlayerGraphics() {
     if (!this.scene.textures.exists('player_idle')) {
@@ -203,18 +183,6 @@ export class Player extends Phaser.Physics.Arcade.Sprite {
         graphics.fillStyle(0x8b4513, 1) // 棕色手柄
         graphics.fillRect(centerX - 1, centerY - 2, 2, 10)
         break
-      case 'bow':
-        // 弓 - 简化版本
-        graphics.fillStyle(0x8b4513, 1) // 棕色弓身
-        graphics.fillRect(centerX - 6, centerY - 1, 12, 2)
-        // 绘制弓弦（简化）
-        graphics.lineStyle(1, 0x654321, 1)
-        graphics.beginPath()
-        graphics.moveTo(centerX - 6, centerY)
-        graphics.lineTo(centerX, centerY - 4)
-        graphics.lineTo(centerX + 6, centerY)
-        graphics.strokePath()
-        break
       case 'dagger':
         // 匕首 - 短小精悍
         graphics.fillStyle(0xc0c0c0, 1) // 银色刀刃
@@ -233,15 +201,14 @@ export class Player extends Phaser.Physics.Arcade.Sprite {
         graphics.fillStyle(0x444444, 1) // 深灰色锤头细节
         graphics.fillRect(centerX - 4, centerY - 6, 8, 4)
         break
-      case 'crossbow':
-        // 弩 - 更精致的远程武器
-        graphics.fillStyle(0x8b4513, 1) // 棕色弩身
-        graphics.fillRect(centerX - 8, centerY - 1, 16, 3)
-        graphics.fillStyle(0x654321, 1) // 深棕色弩臂
-        graphics.fillRect(centerX - 8, centerY - 3, 2, 6)
-        graphics.fillRect(centerX + 6, centerY - 3, 2, 6)
-        graphics.fillStyle(0xffffff, 1) // 白色弓弦
-        graphics.fillRect(centerX - 6, centerY, 12, 1)
+      case 'staff':
+        // 法杖 - 魔法武器
+        graphics.fillStyle(0x8b4513, 1) // 棕色杖身
+        graphics.fillRect(centerX - 1, centerY - 8, 2, 16)
+        graphics.fillStyle(0x9370db, 1) // 紫色宝石
+        graphics.fillCircle(centerX, centerY - 8, 3)
+        graphics.fillStyle(0xffffff, 1) // 白色光效
+        graphics.fillCircle(centerX, centerY - 8, 1)
         break
       case 'spear':
         // 长矛 - 长柄武器
@@ -478,6 +445,18 @@ export class Player extends Phaser.Physics.Arcade.Sprite {
         audioContext = new (window.AudioContext || window.webkitAudioContext)()
       }
       
+      // 检查 AudioContext 状态，如果已关闭则无法使用
+      if (!audioContext || audioContext.state === 'closed') {
+        return
+      }
+      
+      // 如果处于 suspended 状态，尝试恢复
+      if (audioContext.state === 'suspended') {
+        audioContext.resume().catch(() => {
+          return // 恢复失败，直接返回
+        })
+      }
+      
       const oscillator = audioContext.createOscillator()
       const gainNode = audioContext.createGain()
       
@@ -518,14 +497,38 @@ export class Player extends Phaser.Physics.Arcade.Sprite {
     }
   }
 
-  takeDamage(damage) {
+  takeDamage(damage, attacker = null) {
+    // 检查无敌状态
+    if (this.scene?.invincibilityTimer > 0) {
+      return 0
+    }
+    
     // 检查伤害冷却时间
     if (this.damageCooldown > 0) {
       return 0
     }
     
     const effectiveDefense = this.defense * (this.defenseMultiplier || 1)
-    const actualDamage = Math.max(1, damage - effectiveDefense)
+    let actualDamage = Math.max(1, damage - effectiveDefense)
+    if (this.scene?.consumeShield) {
+      actualDamage = this.scene.consumeShield(actualDamage)
+      if (actualDamage <= 0) {
+        return 0
+      }
+    }
+    if (this.damageReduction) {
+      actualDamage = Math.max(1, Math.floor(actualDamage * (1 - Math.min(90, this.damageReduction) / 100)))
+    }
+    
+    // 伤害反弹
+    if (this.scene?.activeItemEffects?.reflectDamage && attacker) {
+      const reflectAmount = Math.floor(actualDamage * this.scene.activeItemEffects.reflectDamage)
+      if (reflectAmount > 0 && attacker.takeDamage) {
+        attacker.takeDamage(reflectAmount)
+        this.scene.showFloatingText(attacker.x, attacker.y - 30, `反弹 ${reflectAmount}`, 0xffaa00)
+      }
+    }
+    
     this.health -= actualDamage
     this.health = Math.max(0, this.health)
     
@@ -546,6 +549,15 @@ export class Player extends Phaser.Physics.Arcade.Sprite {
     
     // 检查是否死亡
     if (this.health <= 0) {
+      // 检查复活护符
+      if (this.scene?.activeItemEffects?.revival && !this._revivalUsed) {
+        this._revivalUsed = true
+        this.health = Math.floor(this.maxHealth * 0.5)
+        this.scene.showFloatingText(this.x, this.y - 50, '复活!', 0x00ff00)
+        // 创建复活特效
+        this.scene.createRevivalEffect(this.x, this.y)
+        return actualDamage
+      }
       this.die()
     }
     

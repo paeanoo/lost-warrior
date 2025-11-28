@@ -32,9 +32,9 @@
     </div>
     <div v-if="selectedLevel" class="weapon-select-modal">
       <div class="modal-content">
-        <h3>选择武器和技能</h3>
+        <h3>选择武器并查看技能</h3>
         <div class="weapon-section">
-          <h4>武器</h4>
+          <h4>武器 (已解锁: {{ availableWeapons.length }})</h4>
           <div class="weapon-list">
             <div
               v-for="weapon in availableWeapons"
@@ -43,25 +43,16 @@
               :class="{ selected: selectedWeapon === weapon.id }"
               @click="selectedWeapon = weapon.id"
             >
-              <div class="weapon-name">{{ weapon.name }}</div>
-              <div class="weapon-stats">
-                伤害: {{ weapon.damage }} | 范围: {{ weapon.range }}
-              </div>
+              <div class="weapon-name">{{ weapon.name }} <span class="weapon-level">等级 {{ weapon.level || 1 }}</span></div>
+                <div class="weapon-stats">
+                  伤害: {{ weapon.damage }} | 范围: {{ weapon.range }}
+                  <span v-if="weapon.cooldown < 400" class="weapon-bonus">
+                    | 快速攻击
+                  </span>
+                </div>
             </div>
-          </div>
-        </div>
-        <div class="skill-section">
-          <h4>技能</h4>
-          <div class="skill-list">
-            <div
-              v-for="skill in availableSkills"
-              :key="skill.id"
-              class="skill-item"
-              :class="{ selected: selectedSkills.includes(skill.id) }"
-              @click="toggleSkill(skill.id)"
-            >
-              <div class="skill-name">{{ skill.name }}</div>
-              <div class="skill-desc">{{ skill.description }}</div>
+            <div v-if="availableWeapons.length === 0" class="no-weapons">
+              暂无可用武器
             </div>
           </div>
         </div>
@@ -76,7 +67,8 @@
 
 <script>
 import { Storage } from '../utils/storage'
-import { LEVELS, WEAPONS, SKILLS } from '../config/gameConfig'
+import { authService } from '../services/auth'
+import { LEVELS, WEAPONS } from '../config/gameConfig'
 
 export default {
   name: 'LevelSelect',
@@ -86,40 +78,139 @@ export default {
       levels: LEVELS,
       selectedLevel: null,
       selectedWeapon: 'sword',
-      selectedSkills: ['attackBoost'],
       availableWeapons: [],
-      availableSkills: []
+      unsubscribe: null
     }
   },
   mounted() {
-    this.playerData = Storage.getOrCreatePlayerData()
-    this.updateUnlockedLevels()
-    this.updateAvailableWeapons()
-    this.updateAvailableSkills()
-    this.selectedWeapon = this.playerData.currentWeapon || 'sword'
-    this.selectedSkills = [...(this.playerData.selectedSkills || ['attackBoost'])]
+    this.refreshData()
+    
+    // 订阅用户状态变化，当用户登录后刷新数据
+    this.unsubscribe = authService.subscribe((user, isLoading) => {
+      if (user && !isLoading) {
+        // 用户已登录，刷新数据以获取云端存档
+        console.log('用户已登录，刷新关卡选择页面数据')
+        this.refreshData()
+      }
+    })
+  },
+  beforeUnmount() {
+    // 取消订阅
+    if (this.unsubscribe) {
+      this.unsubscribe()
+    }
+  },
+  watch: {
+    '$route'() {
+      // 当路由变化时刷新数据（例如从游戏返回）
+      this.refreshData()
+    }
   },
   methods: {
+    refreshData() {
+      this.playerData = Storage.getOrCreatePlayerData()
+      this.updateUnlockedLevels()
+      this.updateAvailableWeapons()
+      this.selectedWeapon = this.playerData.currentWeapon || 'sword'
+    },
     goBack() {
       this.$router.push('/')
     },
     updateUnlockedLevels() {
-      // 所有关卡全部解锁
-      this.levels.forEach((level) => {
-        level.unlocked = true
+      // 只有完成的关卡和下一关才解锁
+      const completedLevels = this.playerData.completedLevels || []
+      const totalLevels = this.levels.length
+      
+      // 检查是否所有关卡都完成了（检查1到totalLevels是否都在completedLevels中）
+      const allLevelsCompleted = totalLevels > 0 && 
+        Array.from({ length: totalLevels }, (_, i) => i + 1)
+          .every(levelId => completedLevels.includes(levelId))
+      
+      this.levels.forEach((level, index) => {
+        const levelId = level.id || (index + 1)
+        
+        if (allLevelsCompleted) {
+          // 所有关卡都完成，全部解锁
+          level.unlocked = true
+        } else if (levelId === 1) {
+          // 第一关总是解锁
+          level.unlocked = true
+        } else if (completedLevels.includes(levelId)) {
+          // 已完成的关卡解锁
+          level.unlocked = true
+        } else {
+          // 检查上一关是否完成，如果完成则解锁当前关
+          const prevLevelId = levelId - 1
+          if (completedLevels.includes(prevLevelId)) {
+            // 上一关已完成，当前关解锁
+            level.unlocked = true
+          } else {
+            // 其他情况锁定
+            level.unlocked = false
+          }
+        }
       })
     },
     updateAvailableWeapons() {
-      const unlockedWeapons = this.playerData.unlockedWeapons || ['sword']
-      this.availableWeapons = Object.values(WEAPONS).filter(w => 
-        unlockedWeapons.includes(w.id)
-      )
-    },
-    updateAvailableSkills() {
-      const unlockedSkills = this.playerData.unlockedSkills || ['attackBoost']
-      this.availableSkills = Object.values(SKILLS).filter(s => 
-        unlockedSkills.includes(s.id)
-      )
+      // 强制刷新数据，确保获取最新数据
+      this.playerData = Storage.getOrCreatePlayerData()
+      
+      // 确保unlockedWeapons数组存在且至少包含默认武器
+      if (!this.playerData.unlockedWeapons || this.playerData.unlockedWeapons.length === 0) {
+        this.playerData.unlockedWeapons = ['sword', 'dagger']
+        Storage.updatePlayerData({ unlockedWeapons: ['sword', 'dagger'] })
+      } else if (this.playerData.unlockedWeapons.length === 1) {
+        // 如果只有一个武器，添加dagger
+        if (!this.playerData.unlockedWeapons.includes('sword')) {
+          this.playerData.unlockedWeapons.unshift('sword')
+        }
+        if (!this.playerData.unlockedWeapons.includes('dagger')) {
+          this.playerData.unlockedWeapons.push('dagger')
+        }
+        Storage.updatePlayerData({ unlockedWeapons: this.playerData.unlockedWeapons })
+      } else {
+        // 确保至少包含sword和dagger
+        if (!this.playerData.unlockedWeapons.includes('sword')) {
+          this.playerData.unlockedWeapons.unshift('sword')
+          Storage.updatePlayerData({ unlockedWeapons: this.playerData.unlockedWeapons })
+        }
+        if (!this.playerData.unlockedWeapons.includes('dagger')) {
+          this.playerData.unlockedWeapons.push('dagger')
+          Storage.updatePlayerData({ unlockedWeapons: this.playerData.unlockedWeapons })
+        }
+      }
+      
+      const unlockedWeapons = this.playerData.unlockedWeapons
+      const weaponLevels = this.playerData.weaponLevels || {}
+      this.availableWeapons = Object.values(WEAPONS)
+        .filter(w => unlockedWeapons.includes(w.id))
+        .map(w => {
+          // 添加武器等级信息
+          const level = weaponLevels[w.id] || 1
+          const baseDamage = w.damage || 10
+          const baseRange = w.range || 50
+          return {
+            ...w,
+            level: level,
+            damage: baseDamage + (level - 1) * 2, // 每级+2伤害
+            range: baseRange + (level - 1) * 5 // 每级+5范围
+          }
+        })
+      
+      // 确保至少有一个武器可选
+      if (this.availableWeapons.length === 0) {
+        this.availableWeapons = [WEAPONS.sword]
+        this.selectedWeapon = 'sword'
+        this.playerData.unlockedWeapons = ['sword']
+        Storage.updatePlayerData({ unlockedWeapons: ['sword'] })
+      }
+      
+      // 确保selectedWeapon在可用武器列表中
+      if (!this.availableWeapons.some(w => w.id === this.selectedWeapon)) {
+        this.selectedWeapon = this.availableWeapons[0].id
+      }
+      
+      console.log('可用武器:', this.availableWeapons.map(w => w.name), '解锁列表:', unlockedWeapons)
     },
     isCompleted(levelId) {
       return (this.playerData.completedLevels || []).includes(levelId)
@@ -131,24 +222,24 @@ export default {
       }
       this.selectedLevel = level
     },
-    toggleSkill(skillId) {
-      const index = this.selectedSkills.indexOf(skillId)
-      if (index > -1) {
-        this.selectedSkills.splice(index, 1)
-      } else {
-        this.selectedSkills.push(skillId)
-      }
-    },
     async startLevel() {
       if (!this.selectedLevel) return
       
-      // 保存选择的武器和技能
-      await Storage.updatePlayerData({
-        currentWeapon: this.selectedWeapon,
-        selectedSkills: this.selectedSkills
-      })
+      console.log('开始关卡:', this.selectedLevel.id)
       
-      this.$router.push(`/game/${this.selectedLevel.id}`)
+      // 保存选择的武器和技能
+      try {
+        await Storage.updatePlayerData({
+          currentWeapon: this.selectedWeapon
+        })
+      } catch (error) {
+        console.error('保存武器和技能失败:', error)
+      }
+      
+      // 使用 replace 而不是 push，避免历史记录堆积
+      this.$router.replace(`/game/${this.selectedLevel.id}`).catch(err => {
+        console.error('路由跳转失败:', err)
+      })
     },
     cancelSelection() {
       this.selectedLevel = null
@@ -325,9 +416,32 @@ export default {
   border-color: #ffd700;
 }
 
-.weapon-item.selected, .skill-item.selected {
+.weapon-item.selected {
   border-color: #00ff00;
   background: rgba(0, 255, 0, 0.1);
+}
+
+.skill-item.active-skill {
+  border-color: #00e0ff;
+  background: rgba(0, 224, 255, 0.08);
+}
+
+.skill-item.passive-skill {
+  border-color: #9dff7a;
+  background: rgba(157, 255, 122, 0.08);
+}
+
+.skill-tag {
+  font-size: 0.8rem;
+  margin-left: 0.4rem;
+  color: #ffd700;
+}
+
+.no-skills {
+  color: #888;
+  text-align: center;
+  padding: 1rem 0;
+  font-style: italic;
 }
 
 .weapon-name, .skill-name {
@@ -339,6 +453,18 @@ export default {
 .weapon-stats, .skill-desc {
   color: #ccc;
   font-size: 0.9rem;
+}
+
+.weapon-bonus {
+  color: #6bffb4;
+  font-weight: bold;
+}
+
+.no-weapons {
+  color: #888;
+  text-align: center;
+  padding: 1rem;
+  font-style: italic;
 }
 
 .modal-buttons {

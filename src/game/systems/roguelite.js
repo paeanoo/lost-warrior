@@ -1,11 +1,7 @@
 import {
   WEAPONS,
   RARITIES,
-  AFFIX_POOL,
-  STAT_KEYS,
-  STAT_CONFIG,
-  META_UPGRADES,
-  SCROLL_OPTION_SETS
+  AFFIX_POOL
 } from '../../config/gameConfig'
 
 const rarityList = Object.values(RARITIES)
@@ -19,51 +15,13 @@ const baseRarityWeights = {
 
 const legendaryAffixes = AFFIX_POOL.filter(a => a.tags?.includes('legendary'))
 
-export function aggregateMetaBonuses(metaUpgrades = {}) {
-  const rewards = {
-    extraFlask: 0,
-    rarityBias: 0,
-    rerollCharges: 0,
-    goldRetention: 0
-  }
-  META_UPGRADES.forEach(upgrade => {
-    const level = metaUpgrades[upgrade.id] || 0
-    if (level <= 0) return
-    const result = upgrade.rewards(level) || {}
-    Object.keys(result).forEach(key => {
-      rewards[key] = (rewards[key] || 0) + result[key]
-    })
-  })
-  return rewards
-}
-
 export function createRunState(playerData = {}) {
-  const stats = {
-    [STAT_KEYS.BRUTALITY]: { level: 1, pending: 0 },
-    [STAT_KEYS.TACTICS]: { level: 1, pending: 0 },
-    [STAT_KEYS.SURVIVAL]: { level: 1, pending: 0 }
-  }
-  const storedStats = playerData.baseStats || {}
-  Object.keys(stats).forEach(key => {
-    if (storedStats[key]) {
-      stats[key].level = storedStats[key]
-    }
-  })
-  const meta = aggregateMetaBonuses(playerData.metaUpgrades || {})
-  return {
-    stats,
-    scrollsFound: 0,
-    meta,
-    rerollCharges: meta.rerollCharges || 0
-  }
+  // 属性系统已删除，返回空对象
+  return {}
 }
 
 export function pickRarity(runState) {
-  const bias = runState?.meta?.rarityBias || 0
   const weights = { ...baseRarityWeights }
-  weights[RARITIES.RARE.key] += bias
-  weights[RARITIES.EPIC.key] += bias * 0.5
-  weights[RARITIES.COMMON.key] = Math.max(0.05, weights[RARITIES.COMMON.key] - bias * 1.2)
   const roll = Math.random()
   let cumulative = 0
   for (const rarity of rarityList) {
@@ -114,22 +72,7 @@ export function rollWeaponInstance(weaponId, runState = {}) {
   }
 }
 
-export function pickScrollOptions() {
-  const candidate = SCROLL_OPTION_SETS[Math.floor(Math.random() * SCROLL_OPTION_SETS.length)]
-  return candidate.map(statKey => ({
-    key: statKey,
-    label: STAT_CONFIG[statKey].label,
-    color: STAT_CONFIG[statKey].color,
-    bonus: STAT_CONFIG[statKey].bonusPerLevel
-  }))
-}
-
-export function applyScrollChoice(statKey, runState) {
-  if (!runState?.stats?.[statKey]) return runState
-  runState.stats[statKey].level += 1
-  runState.scrollsFound += 1
-  return runState
-}
+// 卷轴系统已删除
 
 export function describeAffix(affix) {
   if (!affix) return ''

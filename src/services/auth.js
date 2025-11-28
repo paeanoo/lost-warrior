@@ -25,8 +25,11 @@ class AuthService {
         // 登录后同步云端存档
         this.syncCloudSave()
       } else if (event === 'SIGNED_OUT') {
-        // 登出后清除用户数据
+        // 登出后清除用户数据和本地存储
         this.user = null
+        // 清除本地存储的玩家数据
+        localStorage.removeItem('playerData')
+        console.log('已清除本地玩家数据')
       }
     })
     
@@ -274,12 +277,54 @@ class AuthService {
   // 登出
   async signOut() {
     try {
+      // 清除本地存储的玩家数据
+      localStorage.removeItem('playerData')
+      console.log('登出时已清除本地玩家数据')
       await SupabaseService.signOut()
       this.user = null
       return { success: true }
     } catch (error) {
       console.error('登出失败:', error)
+      // 即使登出失败，也清除本地数据
+      localStorage.removeItem('playerData')
       return { success: false, error: error.message }
+    }
+  }
+  
+  // 修改密码
+  async updatePassword(newPassword) {
+    try {
+      if (!this.user) {
+        return { success: false, error: '请先登录' }
+      }
+      
+      if (!newPassword || newPassword.length < 6) {
+        return { success: false, error: '密码长度至少为6个字符' }
+      }
+      
+      const { data, error } = await supabase.auth.updateUser({
+        password: newPassword
+      })
+      
+      if (error) {
+        console.error('修改密码失败:', error)
+        let errorMessage = '修改密码失败'
+        if (error.message) {
+          if (error.message.includes('same') || error.message.includes('相同')) {
+            errorMessage = '新密码不能与旧密码相同'
+          } else if (error.message.includes('weak') || error.message.includes('弱')) {
+            errorMessage = '密码强度不足，请使用更复杂的密码'
+          } else {
+            errorMessage = error.message
+          }
+        }
+        return { success: false, error: errorMessage }
+      }
+      
+      return { success: true, message: '密码修改成功' }
+    } catch (error) {
+      console.error('修改密码异常:', error)
+      return { success: false, error: error.message || '修改密码失败，请稍后重试' }
     }
   }
   
@@ -287,8 +332,33 @@ class AuthService {
   async createInitialSave() {
     if (!this.user) return
     
-    const defaultData = Storage.getOrCreatePlayerData()
+    // 创建全新的初始存档，重置所有进度
+    const defaultData = {
+      userId: this.user.id, // 标记存档属于哪个用户
+      level: 1,
+      exp: 0,
+      gold: 0,
+      health: 100,
+      attack: 10,
+      defense: 5,
+      speed: 200,
+      critRate: 5,
+      critDamage: 150,
+      healthRegen: 0,
+      attackSpeed: 100,
+      lifeSteal: 0,
+      damageReduction: 0,
+      unlockedWeapons: ['sword', 'dagger'],
+      currentWeapon: 'sword',
+      weaponLevels: {}, // 武器等级
+      completedLevels: [], // 新账号没有完成的关卡
+      currentLevel: 1 // 从第一关开始
+    }
+    
+    // 保存到本地和云端
+    await Storage.savePlayerData(defaultData)
     await SupabaseService.saveGameData(this.user.id, defaultData)
+    console.log('已创建新账号初始存档')
   }
   
   // 同步云端存档
@@ -309,15 +379,26 @@ class AuthService {
       if (cloudData) {
         console.log('云端有存档，准备加载到本地')
         // 如果云端有存档，使用云端存档（优先）
-        Storage.savePlayerData(cloudData)
+        // 确保userId标记正确
+        cloudData.userId = this.user.id
+        await Storage.savePlayerData(cloudData)
         console.log('已从云端加载存档')
         return true
       } else {
         console.log('云端没有存档，检查本地存档')
-        // 如果云端没有存档，将本地存档上传到云端
+        // 如果云端没有存档，检查本地存档
         const localData = Storage.loadPlayerData()
         if (localData) {
+          // 检查本地存档是否属于当前用户（通过检查是否有userId标记）
+          // 如果没有userId标记或userId不匹配，说明是旧数据，应该创建新存档
+          if (!localData.userId || localData.userId !== this.user.id) {
+            console.log('本地存档不属于当前用户，创建新存档')
+            await this.createInitialSave()
+            return true
+          }
           console.log('本地有存档，准备上传到云端')
+          // 确保userId标记正确
+          localData.userId = this.user.id
           await SupabaseService.saveGameData(this.user.id, localData)
           console.log('已将本地存档上传到云端')
           return true

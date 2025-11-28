@@ -105,10 +105,6 @@
                 <span class="info-value">💰 {{ saveData.gold || 0 }}</span>
               </div>
               <div class="info-row">
-                <span class="info-key">灵魂碎片:</span>
-                <span class="info-value">✨ {{ saveData.metaCurrency || 0 }}</span>
-              </div>
-              <div class="info-row">
                 <span class="info-key">当前关卡:</span>
                 <span class="info-value">第 {{ saveData.currentLevel || 1 }} 关</span>
               </div>
@@ -136,6 +132,31 @@
           <div v-else class="no-save-data">
             <span class="no-save-icon">📭</span>
             <p>暂无存档数据</p>
+          </div>
+
+          <!-- 自定义金币 -->
+          <div v-if="saveData" class="setting-item gold-setting">
+            <label class="setting-label">
+              <span class="label-icon">💰</span>
+              自定义金币
+            </label>
+            <div class="gold-input-container">
+              <input 
+                type="number" 
+                v-model.number="goldInput" 
+                min="0"
+                class="gold-input"
+                placeholder="输入金币数量"
+                :disabled="loading"
+              />
+              <button 
+                @click="setCustomGold" 
+                class="gold-btn"
+                :disabled="loading || goldInput === null || goldInput < 0"
+              >
+                设置
+              </button>
+            </div>
           </div>
 
           <!-- 存档操作 -->
@@ -234,6 +255,60 @@
         </div>
       </div>
     </div>
+
+    <!-- 密码修改对话框 -->
+    <div v-if="showPasswordModal" class="modal-overlay" @click="closePasswordModal">
+      <div class="modal-content" @click.stop>
+        <div class="modal-header">
+          <h3 class="modal-title">修改密码</h3>
+          <button @click="closePasswordModal" class="modal-close">×</button>
+        </div>
+        <div class="modal-body">
+          <div class="form-group">
+            <label for="newPassword" class="form-label">
+              <span class="label-icon">🔒</span>
+              新密码
+            </label>
+            <input
+              id="newPassword"
+              v-model="passwordForm.newPassword"
+              type="password"
+              class="form-input"
+              placeholder="请输入新密码（至少6位）"
+              :disabled="passwordLoading"
+            />
+          </div>
+          <div class="form-group">
+            <label for="confirmPassword" class="form-label">
+              <span class="label-icon">🔒</span>
+              确认密码
+            </label>
+            <input
+              id="confirmPassword"
+              v-model="passwordForm.confirmPassword"
+              type="password"
+              class="form-input"
+              placeholder="请再次输入新密码"
+              :disabled="passwordLoading"
+              @keyup.enter="handleUpdatePassword"
+            />
+          </div>
+          <div v-if="passwordError" class="error-message">
+            <span class="error-icon">⚠️</span>
+            {{ passwordError }}
+          </div>
+        </div>
+        <div class="modal-footer">
+          <button @click="closePasswordModal" class="modal-btn cancel" :disabled="passwordLoading">
+            取消
+          </button>
+          <button @click="handleUpdatePassword" class="modal-btn confirm" :disabled="passwordLoading">
+            <span v-if="passwordLoading">处理中...</span>
+            <span v-else>确认修改</span>
+          </button>
+        </div>
+      </div>
+    </div>
   </div>
 </template>
 
@@ -260,7 +335,15 @@ export default {
       loading: false,
       message: '',
       messageType: 'success',
-      unsubscribe: null
+      unsubscribe: null,
+      showPasswordModal: false,
+      passwordForm: {
+        newPassword: '',
+        confirmPassword: ''
+      },
+      passwordError: '',
+      passwordLoading: false,
+      goldInput: null
     }
   },
   mounted() {
@@ -295,6 +378,47 @@ export default {
     // 加载存档数据
     loadSaveData() {
       this.saveData = Storage.loadPlayerData()
+      if (this.saveData) {
+        this.goldInput = this.saveData.gold || 0
+      }
+    },
+    
+    // 设置自定义金币
+    async setCustomGold() {
+      if (this.goldInput === null || this.goldInput < 0) {
+        this.showMessage('请输入有效的金币数量', 'error')
+        return
+      }
+      
+      if (!this.saveData) {
+        this.showMessage('没有存档数据', 'error')
+        return
+      }
+      
+      try {
+        this.loading = true
+        const newGold = Math.floor(this.goldInput)
+        
+        // 更新本地存档
+        const updatedData = {
+          ...this.saveData,
+          gold: newGold
+        }
+        await Storage.savePlayerData(updatedData)
+        
+        // 如果已登录，同步到云端
+        if (this.user) {
+          await authService.saveGameData(updatedData)
+        }
+        
+        this.loadSaveData()
+        this.showMessage(`金币已设置为 ${newGold}`, 'success')
+      } catch (error) {
+        console.error('设置金币失败:', error)
+        this.showMessage('设置金币失败：' + error.message, 'error')
+      } finally {
+        this.loading = false
+      }
     },
     
     // 导出存档
@@ -403,7 +527,61 @@ export default {
     
     // 修改密码
     changePassword() {
-      alert('修改密码功能需要发送重置邮件到您的邮箱，请稍后实现。')
+      this.showPasswordModal = true
+      this.passwordForm = {
+        newPassword: '',
+        confirmPassword: ''
+      }
+      this.passwordError = ''
+    },
+    
+    // 关闭密码修改对话框
+    closePasswordModal() {
+      if (this.passwordLoading) return
+      this.showPasswordModal = false
+      this.passwordForm = {
+        newPassword: '',
+        confirmPassword: ''
+      }
+      this.passwordError = ''
+    },
+    
+    // 处理密码修改
+    async handleUpdatePassword() {
+      this.passwordError = ''
+      
+      // 验证输入
+      if (!this.passwordForm.newPassword) {
+        this.passwordError = '请输入新密码'
+        return
+      }
+      
+      if (this.passwordForm.newPassword.length < 6) {
+        this.passwordError = '密码长度至少为6个字符'
+        return
+      }
+      
+      if (this.passwordForm.newPassword !== this.passwordForm.confirmPassword) {
+        this.passwordError = '两次输入的密码不一致'
+        return
+      }
+      
+      try {
+        this.passwordLoading = true
+        const result = await authService.updatePassword(this.passwordForm.newPassword)
+        
+        if (result.success) {
+          this.showMessage('密码修改成功', 'success')
+          this.closePasswordModal()
+        } else {
+          this.passwordError = result.error || '修改密码失败，请稍后重试'
+        }
+      } catch (error) {
+        console.error('修改密码异常:', error)
+        this.passwordError = error.message || '修改密码失败，请稍后重试'
+      } finally {
+        this.passwordLoading = false
+      }
     },
     
     // 登出
@@ -931,14 +1109,78 @@ export default {
   border-color: rgba(255, 193, 7, 0.5);
 }
 
-.action-btn.sync:hover:not(:disabled) {
-  border-color: #ffc107;
-  box-shadow: 0 4px 15px rgba(255, 193, 7, 0.3);
-}
+  .action-btn.sync:hover:not(:disabled) {
+    border-color: #ffc107;
+    box-shadow: 0 4px 15px rgba(255, 193, 7, 0.3);
+  }
 
-.btn-icon {
-  font-size: 1.2rem;
-}
+  .btn-icon {
+    font-size: 1.2rem;
+  }
+
+  /* 自定义金币设置 */
+  .gold-setting {
+    margin-bottom: 1.5rem;
+  }
+
+  .gold-input-container {
+    display: flex;
+    align-items: center;
+    gap: 0.5rem;
+    flex: 1;
+    max-width: 300px;
+  }
+
+  .gold-input {
+    flex: 1;
+    padding: 0.7rem 1rem;
+    background: rgba(0, 0, 0, 0.5);
+    border: 2px solid rgba(255, 215, 0, 0.3);
+    border-radius: 8px;
+    color: #eee;
+    font-size: 1rem;
+    font-family: 'Courier New', monospace;
+    transition: all 0.3s ease;
+  }
+
+  .gold-input:focus {
+    outline: none;
+    border-color: #ffd700;
+    box-shadow: 0 0 15px rgba(255, 215, 0, 0.3);
+    background: rgba(0, 0, 0, 0.7);
+  }
+
+  .gold-input:disabled {
+    opacity: 0.5;
+    cursor: not-allowed;
+  }
+
+  .gold-btn {
+    padding: 0.7rem 1.5rem;
+    background: linear-gradient(135deg, rgba(255, 215, 0, 0.2) 0%, rgba(255, 215, 0, 0.1) 100%);
+    border: 2px solid rgba(255, 215, 0, 0.5);
+    border-radius: 8px;
+    color: #ffd700;
+    font-size: 1rem;
+    font-weight: bold;
+    cursor: pointer;
+    transition: all 0.3s ease;
+    font-family: 'Courier New', monospace;
+    white-space: nowrap;
+  }
+
+  .gold-btn:hover:not(:disabled) {
+    border-color: #ffd700;
+    background: linear-gradient(135deg, rgba(255, 215, 0, 0.3) 0%, rgba(255, 215, 0, 0.2) 100%);
+    box-shadow: 0 0 15px rgba(255, 215, 0, 0.3);
+    transform: translateY(-2px);
+  }
+
+  .gold-btn:disabled {
+    opacity: 0.5;
+    cursor: not-allowed;
+    transform: none;
+  }
 
 /* 消息提示 */
 .message {
@@ -1108,6 +1350,203 @@ export default {
   
   .account-actions {
     flex-direction: column;
+  }
+}
+
+/* 密码修改对话框样式 */
+.modal-overlay {
+  position: fixed;
+  top: 0;
+  left: 0;
+  width: 100%;
+  height: 100%;
+  background: rgba(0, 0, 0, 0.7);
+  display: flex;
+  justify-content: center;
+  align-items: center;
+  z-index: 10000;
+  backdrop-filter: blur(4px);
+}
+
+.modal-content {
+  background: linear-gradient(135deg, #1a1a2e 0%, #16213e 100%);
+  border: 2px solid #ffd700;
+  border-radius: 12px;
+  padding: 2rem;
+  min-width: 400px;
+  max-width: 500px;
+  box-shadow: 0 8px 32px rgba(0, 0, 0, 0.5);
+  animation: modalSlideIn 0.3s ease-out;
+}
+
+@keyframes modalSlideIn {
+  from {
+    opacity: 0;
+    transform: translateY(-20px);
+  }
+  to {
+    opacity: 1;
+    transform: translateY(0);
+  }
+}
+
+.modal-header {
+  display: flex;
+  justify-content: space-between;
+  align-items: center;
+  margin-bottom: 1.5rem;
+  padding-bottom: 1rem;
+  border-bottom: 2px solid #ffd700;
+}
+
+.modal-title {
+  color: #ffd700;
+  font-size: 1.5rem;
+  margin: 0;
+}
+
+.modal-close {
+  background: transparent;
+  border: none;
+  color: #ffd700;
+  font-size: 2rem;
+  cursor: pointer;
+  padding: 0;
+  width: 32px;
+  height: 32px;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  border-radius: 4px;
+  transition: all 0.2s;
+}
+
+.modal-close:hover {
+  background: rgba(255, 215, 0, 0.1);
+  transform: rotate(90deg);
+}
+
+.modal-body {
+  margin-bottom: 1.5rem;
+}
+
+.form-group {
+  margin-bottom: 1.5rem;
+}
+
+.form-label {
+  display: flex;
+  align-items: center;
+  gap: 0.5rem;
+  color: #ffd700;
+  font-weight: bold;
+  margin-bottom: 0.5rem;
+  font-size: 1rem;
+}
+
+.label-icon {
+  font-size: 1.2rem;
+}
+
+.form-input {
+  width: 100%;
+  padding: 0.75rem;
+  background: rgba(15, 52, 96, 0.7);
+  border: 2px solid #444;
+  border-radius: 6px;
+  color: #eee;
+  font-size: 1rem;
+  font-family: inherit;
+  transition: all 0.3s;
+  box-sizing: border-box;
+}
+
+.form-input:focus {
+  outline: none;
+  border-color: #ffd700;
+  background: rgba(15, 52, 96, 0.9);
+}
+
+.form-input:disabled {
+  opacity: 0.6;
+  cursor: not-allowed;
+}
+
+.error-message {
+  display: flex;
+  align-items: center;
+  gap: 0.5rem;
+  color: #ff6b6b;
+  background: rgba(255, 107, 107, 0.1);
+  border: 1px solid #ff6b6b;
+  padding: 0.75rem;
+  border-radius: 6px;
+  font-size: 0.9rem;
+  margin-top: 1rem;
+}
+
+.error-icon {
+  font-size: 1.2rem;
+}
+
+.modal-footer {
+  display: flex;
+  gap: 1rem;
+  justify-content: flex-end;
+}
+
+.modal-btn {
+  padding: 0.75rem 1.5rem;
+  border: 2px solid;
+  border-radius: 6px;
+  font-size: 1rem;
+  font-weight: bold;
+  cursor: pointer;
+  transition: all 0.3s;
+  font-family: inherit;
+}
+
+.modal-btn.cancel {
+  background: transparent;
+  color: #aaa;
+  border-color: #666;
+}
+
+.modal-btn.cancel:hover:not(:disabled) {
+  background: rgba(102, 102, 102, 0.2);
+  border-color: #888;
+  color: #eee;
+}
+
+.modal-btn.confirm {
+  background: linear-gradient(135deg, #00ff00, #00cc00);
+  color: #000;
+  border-color: #00ff00;
+}
+
+.modal-btn.confirm:hover:not(:disabled) {
+  transform: translateY(-2px);
+  box-shadow: 0 4px 12px rgba(0, 255, 0, 0.3);
+}
+
+.modal-btn:disabled {
+  opacity: 0.6;
+  cursor: not-allowed;
+  transform: none;
+}
+
+@media (max-width: 600px) {
+  .modal-content {
+    min-width: 90%;
+    margin: 1rem;
+  }
+  
+  .modal-footer {
+    flex-direction: column;
+  }
+  
+  .modal-btn {
+    width: 100%;
   }
 }
 </style>

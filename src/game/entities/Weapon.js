@@ -62,22 +62,17 @@ export class Weapon {
   }
 
   computeDamage(enemy = null) {
-    const baseDamage = this.config.rolledDamage || this.config.damage
-    const scaling = this.config.scaling || {}
+    let baseDamage = this.config.rolledDamage || this.config.damage
+    // 应用武器等级加成（每级+2伤害，+5范围）
+    const weaponLevel = this.config.weaponLevel || 1
+    baseDamage += (weaponLevel - 1) * 2
+    
+    // 初始化伤害倍率
     let statMultiplier = 1
-    if (scaling.primary && this.player.getStatLevel) {
-      const level = Math.max(1, this.player.getStatLevel(scaling.primary))
-      const ratio = scaling.ratio || 0.1
-      statMultiplier += (level - 1) * ratio
-    }
-    if (scaling.secondary && this.player.getStatLevel) {
-      const level = Math.max(1, this.player.getStatLevel(scaling.secondary.key))
-      const ratio = scaling.secondary.ratio || 0.05
-      statMultiplier += (level - 1) * ratio
-    }
     if (this.chainBonusActive) {
       statMultiplier += this.chainBonusValue || 0
     }
+    
     let conditionalBonus = 0
     if (enemy && this.affixEffects?.conditionalBonus?.length) {
       this.affixEffects.conditionalBonus.forEach(effect => {
@@ -88,7 +83,17 @@ export class Weapon {
     }
     const playerAttackBonus = 1 + (this.player.attack / 20)
     const attackMultiplier = this.player.attackMultiplier || 1
-    const total = baseDamage * statMultiplier * (1 + conditionalBonus) * playerAttackBonus * attackMultiplier
+    let total = baseDamage * statMultiplier * (1 + conditionalBonus) * playerAttackBonus * attackMultiplier
+    
+    // 应用双倍伤害效果
+    if (this.scene?.doubleDamageCount > 0) {
+      total *= 2
+      this.scene.doubleDamageCount--
+      if (this.scene.doubleDamageCount === 0) {
+        this.scene.showFloatingText(this.player.x, this.player.y - 50, '双倍伤害结束', 0xffff00)
+      }
+    }
+    
     return Math.max(1, Math.floor(total))
   }
 
@@ -129,77 +134,406 @@ export class Weapon {
     this.playAttackSound()
     
     // 近战攻击：检查范围内的敌人
-    // 增加攻击范围，使其更容易命中
-    const attackRange = (this.config.range || 40) * 1.15
+    const attackRange = this.config.range || 40
     const attackDirection = this.player.flipX ? -1 : 1
-    // 攻击范围从玩家位置开始，向前延伸range距离
-    const attackStartX = this.player.x
-    const attackEndX = this.player.x + (attackRange * attackDirection)
-    const attackCenterX = this.player.x + (attackRange * attackDirection * 0.5)
     
     // 获取武器的实际位置（匹配Player.js中武器的位置）
-    // 武器在玩家前方，y坐标向上偏移8像素
-    const weaponOffsetX = attackDirection * 12 // 武器在玩家前方的偏移
-    const weaponOffsetY = -8 // 武器在玩家上方的偏移
+    const weaponOffsetX = attackDirection * 12
+    const weaponOffsetY = -8
     const weaponX = this.player.x + weaponOffsetX
     const weaponY = this.player.y + weaponOffsetY
     
-    // 创建精细的攻击效果 - 剑光（从武器位置开始，匹配实际挥剑位置）
-    this.createSwordSlash(weaponX, weaponY, attackDirection, attackRange)
+    // 根据武器类型创建不同的攻击特效
+    const weaponId = this.config.id
+    let damageDelay = 100
+    let attackShape = 'arc' // 默认弧形
     
-    // 创建攻击粒子效果（在武器挥动路径的中心位置）
-    const particleX = weaponX + (attackRange * attackDirection * 0.3) // 在武器前方
+    switch (weaponId) {
+      case 'sword':
+        this.createSwordSlash(weaponX, weaponY, attackDirection, attackRange)
+        attackShape = 'arc'
+        damageDelay = 100
+        break
+      case 'axe':
+        this.createAxeSwing(weaponX, weaponY, attackDirection, attackRange)
+        attackShape = 'wideArc'
+        damageDelay = 150
+        break
+      case 'dagger':
+        this.createDaggerStab(weaponX, weaponY, attackDirection, attackRange)
+        attackShape = 'narrow'
+        damageDelay = 50
+        break
+      case 'hammer':
+        this.createHammerSmash(weaponX, weaponY, attackDirection, attackRange)
+        attackShape = 'circle'
+        damageDelay = 200
+        break
+      case 'spear':
+        this.createSpearThrust(weaponX, weaponY, attackDirection, attackRange)
+        attackShape = 'line'
+        damageDelay = 80
+        break
+      default:
+        this.createSwordSlash(weaponX, weaponY, attackDirection, attackRange)
+        attackShape = 'arc'
+        damageDelay = 100
+    }
+    
+    // 创建攻击粒子效果
+    const particleX = weaponX + (attackRange * attackDirection * 0.3)
     const particleY = weaponY
-    this.createMeleeParticles(particleX, particleY, attackDirection, attackRange)
+    this.createMeleeParticles(particleX, particleY, attackDirection, attackRange, weaponId)
 
-    // 延迟伤害判定，确保与动画同步（在攻击动画的中间时刻造成伤害）
-    this.scene.time.delayedCall(100, () => {
-      // 伤害范围内的敌人 - 检查敌人是否在攻击方向上且在范围内
+    // 延迟伤害判定，根据武器类型调整延迟时间
+    this.scene.time.delayedCall(damageDelay, () => {
       enemies.forEach(enemy => {
         if (!enemy || !enemy.active || enemy.isDead) return
         
-        // 计算敌人相对于玩家的位置
-        const dx = enemy.x - this.player.x
-        const dy = enemy.y - this.player.y
+        // 使用武器位置而不是玩家位置来计算距离
+        const dx = enemy.x - weaponX
+        const dy = enemy.y - weaponY
         const distance = Math.sqrt(dx * dx + dy * dy)
         
-        // 检查敌人是否在攻击范围内 - 改进判定逻辑
-        // 1. 方向检查：敌人在攻击方向上（允许一定的反向容差，因为挥剑有弧度）
-        const isInDirection = (attackDirection > 0 && dx >= -attackRange * 0.5) || (attackDirection < 0 && dx <= attackRange * 0.5)
+        // 根据武器类型使用不同的判定方式
+        let isInRange = false
+        // 改进的方向判定：更偏向水平方向，允许攻击前方更大范围
+        // 计算角度：0度是正右方，90度是正上方，-90度是正下方
+        const angle = Math.atan2(dy, dx) * (180 / Math.PI)
+        // 方向判定：允许前方120度范围（-60度到60度），更偏向水平
+        const isInDirection = (attackDirection > 0 && angle >= -60 && angle <= 60) || 
+                              (attackDirection < 0 && (angle >= 120 || angle <= -120))
         
-        // 2. 距离检查：使用更宽松的判定
-        // 对于飞行敌人，大幅增加垂直容差，对于普通敌人也增加容差
-        const isFlying = enemy.isFlying || false
-        const verticalTolerance = isFlying ? attackRange * 1.5 : attackRange // 更贴合特效
-        const horizontalTolerance = attackRange * 1.05
+        switch (attackShape) {
+          case 'arc':
+            // 剑：标准弧形判定，使用武器位置
+            // 特效会移动到很远（最远约175像素），并且会放大2.3倍，所以需要非常大的判定范围
+            // 特效实际显示范围 = 移动距离(175) + 半径(range * 2.3) ≈ range * 2.3 + 175
+            // 为了匹配特效，判定范围需要覆盖整个移动路径
+            const arcMaxDistance = attackRange * 2.5 + 200  // 覆盖特效移动距离和放大后的范围
+            const arcVerticalTolerance = attackRange * 2.0  // 大幅增加垂直范围，匹配特效的垂直显示
+            // 完全放宽方向判定：只要在前方半球内都可以攻击
+            const arcAngle = Math.atan2(dy, dx) * (180 / Math.PI)
+            const arcIsInDirection = (attackDirection > 0 && arcAngle >= -120 && arcAngle <= 120) || 
+                                     (attackDirection < 0 && (arcAngle >= 60 || arcAngle <= -60))
+            // 使用更宽松的判定：只要在移动路径附近就可以攻击
+            const arcHorizontalDistance = Math.abs(dx)
+            const arcMaxHorizontalDistance = attackRange * 2.0 + 200  // 匹配特效移动距离
+            isInRange = (distance <= arcMaxDistance && Math.abs(dy) <= arcVerticalTolerance && arcIsInDirection) ||
+                       (arcHorizontalDistance <= arcMaxHorizontalDistance && Math.abs(dy) <= arcVerticalTolerance && arcIsInDirection)
+            break
+          case 'wideArc':
+            // 斧：更宽的弧形（已删除，保留代码以防万一）
+            const wideTolerance = attackRange * 1.5
+            const wideVerticalTolerance = attackRange * 1.2
+            const wideAngle = Math.atan2(dy, dx) * (180 / Math.PI)
+            const wideIsInDirection = (attackDirection > 0 && wideAngle >= -90 && wideAngle <= 90) || 
+                                      (attackDirection < 0 && (wideAngle >= 90 || wideAngle <= -90))
+            isInRange = distance <= wideTolerance && Math.abs(dy) <= wideVerticalTolerance && wideIsInDirection
+            break
+          case 'narrow':
+            // 匕首：窄而快，但确保能打到面前的敌人
+            // 匕首特效也会移动，所以需要增加判定范围
+            const narrowTolerance = attackRange * 2.0  // 大幅增加判定范围，匹配特效
+            const narrowVerticalTolerance = attackRange * 1.5  // 增加垂直范围，可以攻击上下方的敌人
+            // 对于正前方的敌人（包括上下方），放宽判定
+            const narrowAngle = Math.atan2(dy, dx) * (180 / Math.PI)
+            const narrowIsInDirection = (attackDirection > 0 && narrowAngle >= -120 && narrowAngle <= 120) || 
+                                        (attackDirection < 0 && (narrowAngle >= 60 || narrowAngle <= -60))
+            const isDirectlyAhead = Math.abs(dx) <= attackRange * 1.5 && Math.abs(dy) <= attackRange * 1.2
+            isInRange = (distance <= narrowTolerance && Math.abs(dy) <= narrowVerticalTolerance && narrowIsInDirection) || isDirectlyAhead
+            break
+          case 'circle':
+            // 战锤：圆形范围，可以攻击周围所有方向
+            isInRange = distance <= attackRange * 1.2  // 增加判定范围，匹配特效
+            break
+          case 'line':
+            // 长矛：直线范围，范围长但窄，但也要能攻击上下方的敌人
+            // 长矛特效也会移动，所以需要增加判定范围
+            const lineTolerance = attackRange * 1.8  // 大幅增加水平范围，匹配特效移动
+            const lineVerticalTolerance = attackRange * 1.2  // 大幅增加垂直范围，可以攻击上下方的敌人
+            const lineAngle = Math.atan2(dy, dx) * (180 / Math.PI)
+            const lineIsInDirection = (attackDirection > 0 && lineAngle >= -90 && lineAngle <= 90) || 
+                                      (attackDirection < 0 && (lineAngle >= 90 || lineAngle <= -90))
+            isInRange = Math.abs(dx) <= lineTolerance && Math.abs(dy) <= lineVerticalTolerance && lineIsInDirection
+            break
+          default:
+            // 默认：使用距离判定，增加垂直范围
+            const defaultVerticalTolerance = attackRange * 1.0  // 增加垂直范围
+            const defaultAngle = Math.atan2(dy, dx) * (180 / Math.PI)
+            const defaultIsInDirection = (attackDirection > 0 && defaultAngle >= -90 && defaultAngle <= 90) || 
+                                        (attackDirection < 0 && (defaultAngle >= 90 || defaultAngle <= -90))
+            isInRange = distance <= attackRange * 1.2 && Math.abs(dy) <= defaultVerticalTolerance && defaultIsInDirection
+        }
         
-        // 3. 综合判定：水平距离和垂直距离都在容差范围内
-        const horizontalDistance = Math.abs(dx)
-        const verticalDistance = Math.abs(dy)
-        const isInRange = horizontalDistance <= horizontalTolerance && verticalDistance <= verticalTolerance
-        
-        if (isInRange && isInDirection) {
-          // 检查敌人是否已死亡
+        if (isInRange) {
           if (enemy.isDead || !enemy.active) return
           
-          // 计算伤害：武器基础伤害 + 玩家攻击力加成
-          const totalDamage = this.computeDamage(enemy)
+          // 计算基础伤害
+          let totalDamage = this.computeDamage(enemy)
+          
+          // 应用冰冻效果
+          if (this.scene?.activeItemEffects?.freeze && 
+              Math.random() < this.scene.activeItemEffects.freeze.chance) {
+            const freezeDuration = this.scene.activeItemEffects.freeze.duration || 2000
+            enemy.freeze(freezeDuration)
+            this.scene.showFloatingText(enemy.x, enemy.y - 30, '冰冻!', 0x00ffff)
+          }
+          
+          // 检查暴击（只使用玩家属性，不使用武器加成）
+          const totalCritRate = this.player.critRate || 5
+          const totalCritDamage = this.player.critDamage || 150
+          
+          // 检查暴击
+          const isCrit = Math.random() * 100 < totalCritRate
+          if (isCrit) {
+            totalDamage = Math.floor(totalDamage * (totalCritDamage / 100))
+            // 显示暴击特效
+            this.scene.showFloatingText(enemy.x, enemy.y - 30, `暴击! ${totalDamage}`, 0xff00ff, 24)
+            
+            // 应用暴击连锁效果
+            if (this.scene?.activeItemEffects?.critChain && 
+                Math.random() < this.scene.activeItemEffects.critChain.chance) {
+              this.createCritChainEffect(enemy.x, enemy.y, totalDamage)
+            }
+          }
+          
           const killed = enemy.takeDamage(totalDamage)
           this.applyAffixOnHit(enemy, totalDamage, killed)
-          // 创建命中效果
           this.createHitEffect(enemy.x, enemy.y)
-          // 注意：不在这里移除敌人，让GameScene统一处理
+          
+          // 应用穿透效果（继续攻击后面的敌人）
+          if (this.scene?.activeItemEffects?.piercing) {
+            // 穿透效果在攻击循环中处理，这里只标记
+          }
         }
       })
     })
+  }
+  
+  // 斧头：宽弧攻击特效
+  createAxeSwing(x, y, direction, range = 60) {
+    const baseRadius = Math.max(35, range * 1.2)
+    const baseWidth = Math.max(8, range * 0.25)
+    const layers = [
+      { radius: baseRadius, width: baseWidth, color: 0xff6600, alpha: 0.7, delay: 0 },
+      { radius: baseRadius * 0.9, width: baseWidth * 0.8, color: 0xff8800, alpha: 0.85, delay: 10 },
+      { radius: baseRadius * 0.8, width: baseWidth * 0.6, color: 0xffaa00, alpha: 1.0, delay: 20 }
+    ]
+    
+    const startAngle = -Math.PI * 0.35
+    const endAngle = Math.PI * 0.35
+    
+    layers.forEach((layer, index) => {
+      const slash = this.scene.add.graphics()
+      slash.fillStyle(layer.color, layer.alpha)
+      slash.beginPath()
+      slash.arc(0, 0, layer.radius + layer.width, startAngle, endAngle, false)
+      slash.arc(0, 0, layer.radius, endAngle, startAngle, true)
+      slash.closePath()
+      slash.fillPath()
+      
+      slash.x = x
+      slash.y = y
+      slash.setScale(direction * 0.2, 0.2)
+      slash.setDepth(5 + index)
+      
+      this.scene.tweens.add({
+        targets: slash,
+        scaleX: direction * (1.8 + index * 0.2),
+        scaleY: 1.8 + index * 0.2,
+        x: slash.x + direction * (90 + index * 10),
+        y: slash.y - 8 - index * 2,
+        rotation: direction * (0.3 + index * 0.1),
+        alpha: 0,
+        duration: 500 + index * 50,
+        delay: layer.delay,
+        ease: 'Power2',
+        onComplete: () => slash.destroy()
+      })
+    })
+  }
+  
+  // 匕首：快速刺击特效
+  createDaggerStab(x, y, direction, range = 40) {
+    // 创建快速闪烁的刺击效果
+    // 特效范围应该与实际判定范围匹配（使用完整范围）
+    for (let i = 0; i < 3; i++) {
+      const stab = this.scene.add.graphics()
+      const length = range * (1.0 - i * 0.05)  // 使用完整范围
+      const width = 4 - i
+      
+      stab.fillStyle(0x88ccff, 0.9 - i * 0.2)
+      stab.fillRect(0, -width/2, length, width)
+      stab.fillStyle(0xffffff, 1.0)
+      stab.fillRect(length * 0.7, -width/3, length * 0.3, width * 2/3)
+      
+      stab.x = x
+      stab.y = y
+      stab.setScale(direction, 1)
+      stab.setDepth(6 + i)
+      
+      this.scene.tweens.add({
+        targets: stab,
+        x: stab.x + direction * (range * 1.0 + i * 5),  // 使用完整范围
+        alpha: 0,
+        scaleX: direction * 0.3,
+        duration: 150 + i * 20,
+        delay: i * 15,
+        ease: 'Power1',
+        onComplete: () => stab.destroy()
+      })
+    }
+    
+    // 添加快速闪烁的粒子
+    for (let i = 0; i < 8; i++) {
+      const particle = this.scene.add.circle(
+        x + direction * Phaser.Math.Between(0, range),
+        y + Phaser.Math.Between(-10, 10),
+        Phaser.Math.Between(2, 4),
+        0x88ccff,
+        0.9
+      )
+      particle.setDepth(7)
+      
+      this.scene.tweens.add({
+        targets: particle,
+        scale: 0,
+        alpha: 0,
+        duration: 100,
+        delay: i * 10,
+        onComplete: () => particle.destroy()
+      })
+    }
+  }
+  
+  // 战锤：圆形范围攻击特效
+  createHammerSmash(x, y, direction, range = 70) {
+    // 创建圆形冲击波
+    // 特效范围应该与实际判定范围匹配（使用完整范围）
+    for (let i = 0; i < 4; i++) {
+      const shockwave = this.scene.add.circle(x, y, 10 + i * 5, 0x8b4513, 0.8 - i * 0.15)
+      shockwave.setDepth(6)
+      shockwave.setStrokeStyle(3 - i, 0xff6600, 0.9 - i * 0.2)
+      
+      this.scene.tweens.add({
+        targets: shockwave,
+        radius: range * (0.8 + i * 0.2),  // 使用完整范围
+        alpha: 0,
+        scale: 1.5 + i * 0.3,
+        duration: 400 + i * 50,
+        delay: i * 40,
+        ease: 'Power2',
+        onComplete: () => shockwave.destroy()
+      })
+    }
+    
+    // 中心爆发效果
+    const burst = this.scene.add.circle(x, y, 15, 0xff6600, 1.0)
+    burst.setDepth(7)
+    
+    this.scene.tweens.add({
+      targets: burst,
+      radius: 30,
+      alpha: 0,
+      duration: 300,
+      ease: 'Power2',
+      onComplete: () => burst.destroy()
+    })
+    
+    // 添加地面裂纹效果
+    for (let i = 0; i < 6; i++) {
+      const crack = this.scene.add.graphics()
+      const angle = (i / 6) * Math.PI * 2
+      const length = range * 0.8  // 增加裂纹长度，匹配特效范围
+      
+      crack.lineStyle(2, 0x8b4513, 0.7)
+      crack.beginPath()
+      crack.moveTo(0, 0)
+      crack.lineTo(Math.cos(angle) * length, Math.sin(angle) * length)
+      crack.strokePath()
+      
+      crack.x = x
+      crack.y = y
+      crack.setDepth(5)
+      
+      this.scene.tweens.add({
+        targets: crack,
+        alpha: 0,
+        duration: 500,
+        delay: 100,
+        onComplete: () => crack.destroy()
+      })
+    }
+  }
+  
+  // 长矛：直线突刺特效
+  createSpearThrust(x, y, direction, range = 80) {
+    // 创建长距离直线攻击效果
+    // 特效范围应该与实际判定范围匹配（使用完整范围）
+    for (let i = 0; i < 3; i++) {
+      const thrust = this.scene.add.graphics()
+      const length = range * (1.0 - i * 0.05)  // 使用完整范围
+      const width = 6 - i * 1.5
+      
+      // 长矛主体
+      thrust.fillStyle(0x88ccff, 0.9 - i * 0.2)
+      thrust.fillRect(0, -width/2, length, width)
+      
+      // 矛尖高光
+      thrust.fillStyle(0xffffff, 1.0)
+      thrust.fillTriangle(length - 8, -width, length, 0, length - 8, width)
+      
+      // 能量核心
+      thrust.fillStyle(0x44aaff, 0.8)
+      thrust.fillCircle(length * 0.3, 0, width)
+      
+      thrust.x = x
+      thrust.y = y
+      thrust.setScale(direction, 1)
+      thrust.setDepth(6 + i)
+      
+      this.scene.tweens.add({
+        targets: thrust,
+        x: thrust.x + direction * (range * 1.0 + i * 5),  // 使用完整范围
+        alpha: 0,
+        scaleX: direction * 0.2,
+        duration: 200 + i * 30,
+        delay: i * 20,
+        ease: 'Power1',
+        onComplete: () => thrust.destroy()
+      })
+    }
+    
+    // 添加能量轨迹
+    for (let i = 0; i < 10; i++) {
+      const trail = this.scene.add.circle(
+        x + direction * (i * range / 10),
+        y,
+        3,
+        0x88ccff,
+        0.7
+      )
+      trail.setDepth(7)
+      
+      this.scene.tweens.add({
+        targets: trail,
+        alpha: 0,
+        scale: 0,
+        duration: 150,
+        delay: i * 15,
+        onComplete: () => trail.destroy()
+      })
+    }
   }
   
   createSwordSlash(x, y, direction, range = 60) {
     // 创建超华丽的剑气特效 - 多层光晕、能量波纹和拖尾效果
     
     // 创建多个剑气层，形成强烈渐变光晕效果
-    const baseRadius = Math.max(30, range * 1.1)
-    const baseWidth = Math.max(6, range * 0.18)
+    // 特效范围应该与实际判定范围匹配（使用完整范围）
+    const baseRadius = Math.max(25, range * 1.0)  // 使用完整范围
+    const baseWidth = Math.max(6, range * 0.2)  // 稍微增加宽度
     const layers = [
       { radius: baseRadius, width: baseWidth, color: 0xffffff, alpha: 0.6, delay: 0 },
       { radius: baseRadius * 0.95, width: baseWidth * 0.85, color: 0x88ccff, alpha: 0.8, delay: 5 },
@@ -316,15 +650,45 @@ export class Weapon {
     }
   }
   
-  createMeleeParticles(x, y, direction, range = 60) {
+  createMeleeParticles(x, y, direction, range = 60, weaponId = 'sword') {
     // 创建超华丽的粒子效果 - 多层火花、能量粒子和拖尾
     
+    // 根据武器类型使用不同的粒子颜色和效果
+    let particleColors = [0xffffff, 0x88ccff]
+    let particleCount = 20
+    let spreadAngle = Math.PI * 0.8
+    
+    switch (weaponId) {
+      case 'axe':
+        particleColors = [0xff6600, 0xff8800, 0xffaa00]
+        particleCount = 25
+        spreadAngle = Math.PI * 1.0
+        break
+      case 'dagger':
+        particleColors = [0x88ccff, 0x44aaff, 0xffffff]
+        particleCount = 15
+        spreadAngle = Math.PI * 0.4
+        break
+      case 'hammer':
+        particleColors = [0x8b4513, 0xff6600, 0xffaa00]
+        particleCount = 30
+        spreadAngle = Math.PI * 2.0 // 全方向
+        break
+      case 'spear':
+        particleColors = [0x88ccff, 0x44aaff]
+        particleCount = 18
+        spreadAngle = Math.PI * 0.3
+        break
+    }
+    
     // 第一层：快速飞溅的火花粒子（多色、大量）
-    const sparkColors = [0xffffff, 0xffff88, 0xffaa00, 0x88ccff, 0xff8844, 0x44aaff]
-    for (let i = 0; i < 25; i++) {
+    const sparkColors = particleColors.length > 0 ? particleColors : [0xffffff, 0xffff88, 0xffaa00, 0x88ccff, 0xff8844, 0x44aaff]
+    for (let i = 0; i < particleCount; i++) {
       const baseAngle = direction > 0 ? 0 : Math.PI
-      const spreadAngle = (i / 24 - 0.5) * Math.PI * 0.9  // -81度到81度
-      const angle = baseAngle + spreadAngle
+      const angleOffset = weaponId === 'hammer' 
+        ? (i / (particleCount - 1)) * Math.PI * 2 // 全方向
+        : (i / (particleCount - 1) - 0.5) * spreadAngle
+      const angle = baseAngle + angleOffset
       const distance = Phaser.Math.Between(range * 0.6, range * 1.1)
       const color = sparkColors[Phaser.Math.Between(0, sparkColors.length - 1)]
       const size = Phaser.Math.Between(3, 6)
@@ -360,19 +724,23 @@ export class Weapon {
       })
     }
     
-    // 第二层：能量粒子（蓝色光点，带轨迹）
-    for (let i = 0; i < 15; i++) {
+    // 第二层：能量粒子
+    const energyCount = weaponId === 'hammer' ? 20 : 15
+    for (let i = 0; i < energyCount; i++) {
       const baseAngle = direction > 0 ? 0 : Math.PI
-      const spreadAngle = (i / 14 - 0.5) * Math.PI * 0.6
-      const angle = baseAngle + spreadAngle
+      const energySpread = weaponId === 'hammer'
+        ? (i / (energyCount - 1)) * Math.PI * 2
+        : (i / (energyCount - 1) - 0.5) * Math.PI * 0.6
+      const angle = baseAngle + energySpread
       const distance = Phaser.Math.Between(range * 0.7, range * 1.2)
       const size = Phaser.Math.Between(4, 7)
+      const color = particleColors[Phaser.Math.Between(0, particleColors.length - 1)]
       
       const particle = this.scene.add.circle(
         x,
         y,
         size,
-        0x88ccff,
+        color,
         0.9
       )
       particle.setDepth(6)
@@ -661,8 +1029,14 @@ export class Weapon {
     const projectile = this.createProjectile(this.player.x, this.player.y, direction)
     
     this.scene.physics.add.existing(projectile)
-    projectile.body.setVelocityX(this.config.range * direction * 0.5)
-    projectile.body.setVelocityY(0)
+    projectile.body.setAllowGravity?.(false)
+    projectile.body.allowGravity = false
+    
+    // 远程武器统一使用直线弹道
+    const baseSpeed = this.config.projectileSpeed || this.config.range * 0.8
+    projectile.body.setVelocityX(baseSpeed * direction)
+      projectile.body.setVelocityY(0)
+    
     projectile.getDamage = target => this.computeDamage(target)
     projectile.weapon = this
     
@@ -700,38 +1074,46 @@ export class Weapon {
   }
   
   createProjectile(x, y, direction) {
-    // 创建超华丽的投射物（箭头/能量球）带强烈光晕效果
+    // 创建超华丽的投射物（能量球）带强烈光晕效果
     const graphics = this.scene.add.graphics()
     const size = 20
     
-    if (this.config.id === 'bow') {
-      // 箭头 - 添加超强发光效果
+    if (this.config.id === 'staff') {
+      // 法杖：魔法弹（紫色/蓝色能量球）
       // 最外层光晕
-      graphics.fillStyle(0x88ff88, 0.5)
-      graphics.fillCircle(size/2, size/2, size/2 + 4)
+      graphics.fillStyle(0x6b77ff, 0.4)
+      graphics.fillCircle(size/2, size/2, size/2 + 5)
       
       // 外层光晕
-      graphics.fillStyle(0x44ff44, 0.6)
-      graphics.fillCircle(size/2, size/2, size/2 + 2)
+      graphics.fillStyle(0x8b88ff, 0.5)
+      graphics.fillCircle(size/2, size/2, size/2 + 3)
       
-      // 箭头主体
-      graphics.fillStyle(0x8b4513, 1) // 棕色箭杆
-      graphics.fillRect(0, -2, size - 4, 4)
-      graphics.fillStyle(0x696969, 1) // 灰色箭头
-      graphics.fillTriangle(size - 4, -4, size, 0, size - 4, 4)
-      graphics.fillStyle(0xffffff, 1) // 白色羽毛
-      graphics.fillRect(0, -3, 4, 2)
-      graphics.fillRect(0, 1, 4, 2)
+      // 中层光晕
+      graphics.fillStyle(0xaa88ff, 0.7)
+      graphics.fillCircle(size/2, size/2, size/2 + 1)
       
-      // 箭头尖端超强高光
+      // 核心外层
+      graphics.fillStyle(0xb077ff, 1)
+      graphics.fillCircle(size/2, size/2, size/2)
+      
+      // 核心内层
+      graphics.fillStyle(0xcc99ff, 1)
+      graphics.fillCircle(size/2, size/2, size/2 * 0.7)
+      
+      // 内部高光
       graphics.fillStyle(0xffffff, 1.0)
-      graphics.fillTriangle(size - 2, -2, size, 0, size - 2, 2)
+      graphics.fillCircle(size/2, size/2, size/3)
       
-      // 添加能量核心
-      graphics.fillStyle(0x88ff88, 0.8)
-      graphics.fillCircle(size - 2, 0, 2)
+      // 中心超亮点
+      graphics.fillStyle(0xffffff, 1)
+      graphics.fillCircle(size/2, size/2, size/5)
+      
+      // 添加魔法闪烁点
+      graphics.fillStyle(0xaa88ff, 0.9)
+      graphics.fillCircle(size/2 - 2, size/2 - 2, 1)
+      graphics.fillCircle(size/2 + 2, size/2 + 2, 1)
     } else {
-      // 能量球 - 超多层光晕
+      // 其他远程武器：能量球 - 超多层光晕
       // 最外层光晕
       graphics.fillStyle(0x00ff00, 0.4)
       graphics.fillCircle(size/2, size/2, size/2 + 5)
@@ -781,8 +1163,7 @@ export class Weapon {
       repeat: -1
     })
     
-    // 添加强烈呼吸光效（能量球）
-    if (this.config.id !== 'bow') {
+    // 添加强烈呼吸光效（能量球和法杖）
       this.scene.tweens.add({
         targets: projectile,
         scaleX: { from: direction * 0.85, to: direction * 1.15 },
@@ -802,17 +1183,6 @@ export class Weapon {
         repeat: -1,
         ease: 'Sine.easeInOut'
       })
-    } else {
-      // 箭头也添加轻微闪烁
-      this.scene.tweens.add({
-        targets: projectile,
-        alpha: { from: 0.95, to: 1.0 },
-        duration: 300,
-        yoyo: true,
-        repeat: -1,
-        ease: 'Sine.easeInOut'
-      })
-    }
     
     // 创建拖尾粒子效果
     this.createProjectileTrail(projectile)
@@ -826,11 +1196,14 @@ export class Weapon {
           return
         }
         
+        const glowColor = this.config.id === 'staff'
+          ? 0xaa88ff
+          : 0x00ff00
         const glow = this.scene.add.circle(
           projectile.x,
           projectile.y,
           Phaser.Math.Between(8, 12),
-          this.config.id === 'bow' ? 0x88ff88 : 0x00ff00,
+          glowColor,
           0.3
         )
         glow.setDepth(5)
@@ -868,9 +1241,9 @@ export class Weapon {
           return
         }
         
-        const baseColor = this.config.id === 'bow' ? 0x88ff88 : 0x00ff00
-        const colors = this.config.id === 'bow' 
-          ? [0x88ff88, 0x44ff44, 0xffffff, 0xccffcc]
+        const baseColor = this.config.id === 'staff' ? 0xaa88ff : 0x00ff00
+        const colors = this.config.id === 'staff'
+          ? [0xaa88ff, 0x8866ff, 0xffffff, 0xccaaff]
           : [0x00ff00, 0x88ff88, 0xffffff, 0x44ff44]
         
         // 创建多个拖尾粒子（形成拖尾带）
@@ -1284,36 +1657,39 @@ export class Weapon {
       const direction = this.player.flipX ? -1 : 1
       this.createLaserBeam(this.player.x, this.player.y, direction)
       
-      // 伤害直线上的敌人
+      // 伤害直线上的敌人（只攻击前方，不攻击身后）
+      // 激光特效宽度是80像素（width * 4），长度是range，所以判定范围要匹配
       enemies.forEach(enemy => {
         if (!enemy || !enemy.active) return
         
-        const distance = Phaser.Math.Distance.Between(
-          this.player.x,
-          this.player.y,
-          enemy.x,
-          enemy.y
-        )
+        const dx = enemy.x - this.player.x
+        const dy = enemy.y - this.player.y
+        const distance = Math.sqrt(dx * dx + dy * dy)
         
-        if (distance < this.config.range) {
-          const angle = Phaser.Math.Angle.Between(
-            this.player.x,
-            this.player.y,
-            enemy.x,
-            enemy.y
-          )
+        // 只攻击前方的敌人（方向检查），包括身前很近的敌人
+        const isInFront = (direction > 0 && dx >= -20) || (direction < 0 && dx <= 20)  // 允许身前20像素内的敌人
+        if (!isInFront) return // 身后的敌人不攻击
+        
+        // 激光特效长度是range，宽度是80像素，所以判定范围要匹配
+        const laserRange = this.config.range * 1.0  // 水平范围匹配激光长度
+        const laserWidth = 80  // 垂直范围匹配激光宽度（width * 4）
+        
+        // 简化的判定：只要在激光路径的矩形范围内就可以攻击
+        const horizontalDistance = Math.abs(dx)
+        const verticalDistance = Math.abs(dy)
+        
+        // 水平方向：在激光长度范围内
+        // 垂直方向：在激光宽度范围内（40像素上下各40像素）
+        if (horizontalDistance <= laserRange && verticalDistance <= laserWidth / 2 && isInFront) {
+          // 检查敌人是否已死亡
+          if (enemy.isDead || !enemy.active) return
           
-          if (Math.abs(angle) < 0.3 || Math.abs(angle - Math.PI) < 0.3) {
-            // 检查敌人是否已死亡
-            if (enemy.isDead || !enemy.active) return
-            
-            // 计算伤害：武器基础伤害 + 玩家攻击力加成（确保至少造成1点伤害）
-            const totalDamage = this.computeDamage(enemy)
-        const killed = enemy.takeDamage(totalDamage)
-            this.applyAffixOnHit(enemy, totalDamage, killed)
-            this.createHitEffect(enemy.x, enemy.y)
-            // 注意：不在这里移除敌人，让GameScene统一处理
-          }
+          // 计算伤害：武器基础伤害 + 玩家攻击力加成（确保至少造成1点伤害）
+          const totalDamage = this.computeDamage(enemy)
+          const killed = enemy.takeDamage(totalDamage)
+          this.applyAffixOnHit(enemy, totalDamage, killed)
+          this.createHitEffect(enemy.x, enemy.y)
+          // 注意：不在这里移除敌人，让GameScene统一处理
         }
       })
     }
@@ -1719,6 +2095,18 @@ export class Weapon {
         audioContext = this.scene.sound.context
       } else {
         audioContext = new (window.AudioContext || window.webkitAudioContext)()
+      }
+      
+      // 检查 AudioContext 状态，如果已关闭则无法使用
+      if (!audioContext || audioContext.state === 'closed') {
+        return
+      }
+      
+      // 如果处于 suspended 状态，尝试恢复
+      if (audioContext.state === 'suspended') {
+        audioContext.resume().catch(() => {
+          return // 恢复失败，直接返回
+        })
       }
       
       const oscillator = audioContext.createOscillator()

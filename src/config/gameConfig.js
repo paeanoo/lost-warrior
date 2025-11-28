@@ -3,6 +3,7 @@
 export const GAME_CONFIG = {
   width: window.innerWidth,
   height: window.innerHeight,
+  backgroundColor: 0x000000, // 设置黑色背景，避免显示默认蓝色
   physics: {
     default: 'arcade',
     arcade: {
@@ -21,33 +22,7 @@ export const PLAYER_CONFIG = {
   defaultDefense: 5
 }
 
-// 卷轴/属性体系（红/紫/绿）
-export const STAT_KEYS = {
-  BRUTALITY: 'brutality',   // 近战、盾牌、部分陷阱
-  TACTICS: 'tactics',       // 远程、技能、陷阱
-  SURVIVAL: 'survival'      // 护甲、血量、慢速重武器
-}
-
-export const STAT_CONFIG = {
-  [STAT_KEYS.BRUTALITY]: {
-    label: '暴虐',
-    color: '#ff6b6b',
-    bonusPerLevel: { damage: 0.15, health: 2 },
-    description: '偏向近战武器与格斗道具，提供爆发输出。'
-  },
-  [STAT_KEYS.TACTICS]: {
-    label: '战术',
-    color: '#b077ff',
-    bonusPerLevel: { skillDamage: 0.18, cooldown: -0.05 },
-    description: '偏向远程武器与技能，提供持续火力和冷却缩减。'
-  },
-  [STAT_KEYS.SURVIVAL]: {
-    label: '生存',
-    color: '#6bffb4',
-    bonusPerLevel: { health: 12, defense: 1 },
-    description: '偏向盾牌、重武器与防御型构筑，提供生命与韧性。'
-  }
-}
+// 属性系统已删除，改为直接的基础属性加点系统
 
 // 稀有度与随机词条
 export const RARITIES = {
@@ -126,57 +101,8 @@ export const WEAPONS = {
     damageRange: [14, 20],
     range: 50,
     cooldown: 500,
-    scaling: { primary: STAT_KEYS.BRUTALITY, ratio: 0.15 },
     tags: ['melee', 'bleed-ready'],
     unlocked: true
-  },
-  axe: {
-    id: 'axe',
-    name: '斧',
-    type: WEAPON_TYPES.MELEE,
-    damage: 20,
-    damageRange: [18, 26],
-    range: 60,
-    cooldown: 800,
-    scaling: { primary: STAT_KEYS.BRUTALITY, ratio: 0.2, secondary: { key: STAT_KEYS.SURVIVAL, ratio: 0.05 } },
-    tags: ['melee', 'heavy'],
-    unlocked: false
-  },
-  bow: {
-    id: 'bow',
-    name: '弓箭',
-    type: WEAPON_TYPES.RANGED,
-    damage: 12,
-    damageRange: [10, 18],
-    range: 300,
-    cooldown: 600,
-    scaling: { primary: STAT_KEYS.TACTICS, ratio: 0.18 },
-    tags: ['ranged', 'projectile'],
-    unlocked: false
-  },
-  staff: {
-    id: 'staff',
-    name: '法杖',
-    type: WEAPON_TYPES.RANGED,
-    damage: 18,
-    damageRange: [16, 24],
-    range: 400,
-    cooldown: 700,
-    scaling: { primary: STAT_KEYS.TACTICS, ratio: 0.2 },
-    tags: ['skill', 'magic'],
-    unlocked: false
-  },
-  bomb: {
-    id: 'bomb',
-    name: '炸弹',
-    type: WEAPON_TYPES.SPECIAL,
-    damage: 30,
-    damageRange: [30, 40],
-    range: 100,
-    cooldown: 2000,
-    scaling: { primary: STAT_KEYS.TACTICS, ratio: 0.22 },
-    tags: ['skill', 'area', 'fire'],
-    unlocked: false
   },
   laser: {
     id: 'laser',
@@ -186,7 +112,6 @@ export const WEAPONS = {
     damageRange: [22, 32],
     range: 500,
     cooldown: 1000,
-    scaling: { primary: STAT_KEYS.TACTICS, ratio: 0.25 },
     tags: ['ranged', 'beam'],
     unlocked: false
   },
@@ -195,82 +120,48 @@ export const WEAPONS = {
     name: '匕首',
     type: WEAPON_TYPES.MELEE,
     damage: 12,
-    damageRange: [11, 18],
-    range: 40,
+    damageRange: [11, 16],
+    range: 45,
     cooldown: 300,
-    scaling: { primary: STAT_KEYS.BRUTALITY, ratio: 0.18 },
-    tags: ['melee', 'crit'],
+    tags: ['melee'],
     unlocked: false
   },
   hammer: {
     id: 'hammer',
     name: '战锤',
     type: WEAPON_TYPES.MELEE,
-    damage: 25,
-    damageRange: [24, 34],
-    range: 70,
-    cooldown: 1000,
-    scaling: { primary: STAT_KEYS.SURVIVAL, ratio: 0.18 },
+    damage: 28,
+    damageRange: [26, 36],
+    range: 65,
+    cooldown: 1200,
     tags: ['melee', 'heavy', 'stun'],
     unlocked: false
   },
-  crossbow: {
-    id: 'crossbow',
-    name: '弩',
+  staff: {
+    id: 'staff',
+    name: '法杖',
     type: WEAPON_TYPES.RANGED,
     damage: 20,
     damageRange: [18, 28],
     range: 350,
     cooldown: 800,
-    scaling: { primary: STAT_KEYS.TACTICS, ratio: 0.2 },
-    tags: ['ranged', 'pierce'],
+    tags: ['ranged', 'magic'],
     unlocked: false
   },
   spear: {
     id: 'spear',
     name: '长矛',
     type: WEAPON_TYPES.MELEE,
-    damage: 18,
-    damageRange: [16, 22],
-    range: 80,
-    cooldown: 600,
-    scaling: { primary: STAT_KEYS.BRUTALITY, ratio: 0.15, secondary: { key: STAT_KEYS.TACTICS, ratio: 0.05 } },
+    damage: 16,
+    damageRange: [14, 20],
+    range: 85,
+    cooldown: 550,
     tags: ['melee', 'reach'],
     unlocked: false
   }
 }
 
-// 技能数据
-export const SKILLS = {
-  attackBoost: {
-    id: 'attackBoost',
-    name: '攻击力提升',
-    description: '增加10%攻击力',
-    effect: { attack: 1.1 },
-    unlocked: true
-  },
-  defenseBoost: {
-    id: 'defenseBoost',
-    name: '防御力提升',
-    description: '增加10%防御力',
-    effect: { defense: 1.1 },
-    unlocked: false
-  },
-  healthRegen: {
-    id: 'healthRegen',
-    name: '生命恢复',
-    description: '每秒恢复1点生命值',
-    effect: { healthRegen: 1 },
-    unlocked: false
-  },
-  speedBoost: {
-    id: 'speedBoost',
-    name: '速度提升',
-    description: '增加15%移动速度',
-    effect: { speed: 1.15 },
-    unlocked: false
-  }
-}
+// 技能系统已删除
 
 // 关卡主题（用于背景/平台/UI配色）
 export const BIOMES = {
@@ -378,7 +269,7 @@ export const ITEM_TYPES = {
   DEFENSE_BOOST: 'defenseBoost',  // 防御力提升道具
   SPEED_BOOST: 'speedBoost',       // 速度提升道具
   STAT_SCROLL: 'statScroll',       // 卷轴选择
-  META_SOUL: 'metaSoul'            // 局外货币：灵魂碎片
+  RELIC_SHARD: 'relicShard'        // 探险碎片：随机奖励
 }
 
 // 道具数据
@@ -440,25 +331,17 @@ export const ITEMS = {
     color: 0xffff66,
     glowColor: 0xffffcc
   },
-  metaSoul: {
-    id: 'metaSoul',
-    name: '灵魂碎片',
-    type: ITEM_TYPES.META_SOUL,
+  relicShard: {
+    id: 'relicShard',
+    name: '遗迹碎片',
+    type: ITEM_TYPES.RELIC_SHARD,
     value: 1,
     color: 0x66e0ff,
     glowColor: 0xb8ffff
   }
 }
 
-// 卷轴选择组合（用于生成二选一或三选一）
-export const SCROLL_OPTION_SETS = [
-  [STAT_KEYS.BRUTALITY, STAT_KEYS.TACTICS],
-  [STAT_KEYS.BRUTALITY, STAT_KEYS.SURVIVAL],
-  [STAT_KEYS.TACTICS, STAT_KEYS.SURVIVAL],
-  [STAT_KEYS.BRUTALITY, STAT_KEYS.TACTICS, STAT_KEYS.SURVIVAL],
-  [STAT_KEYS.BRUTALITY, STAT_KEYS.TACTICS],
-  [STAT_KEYS.TACTICS, STAT_KEYS.SURVIVAL]
-]
+// 卷轴系统已删除
 
 // 符文系统（核心Build系统）
 export const RUNE_TYPES = {
@@ -662,80 +545,112 @@ export const ENEMY_COMPOSITIONS = {
 
 // 商店商品配置
 export const SHOP_ITEMS = {
-  healthRestore: {
-    id: 'healthRestore',
-    name: '生命恢复',
-    description: '恢复30点生命值',
-    cost: 50,
-    effect: { health: 30 }
+  revivalTalisman: {
+    id: 'revivalTalisman',
+    name: '复活护符',
+    description: '本局死亡后自动复活一次，恢复50%生命值',
+    cost: 300,
+    effect: { revival: true }
   },
-  maxHealth: {
-    id: 'maxHealth',
-    name: '最大生命值+20',
-    description: '永久增加20点最大生命值',
-    cost: 80,
-    effect: { maxHealth: 20 }
+  shieldGenerator: {
+    id: 'shieldGenerator',
+    name: '护盾发生器',
+    description: '本局进入关卡时获得可吸收50点伤害的护盾',
+    cost: 180,
+    effect: { shield: 50 }
   },
-  attackBoost: {
-    id: 'attackBoost',
-    name: '攻击力+15%',
-    description: '永久增加15%攻击力',
-    cost: 100,
-    effect: { attackPercent: 0.15 }
+  expAmplifier: {
+    id: 'expAmplifier',
+    name: '经验增幅器',
+    description: '本局获得的经验值+30%',
+    cost: 150,
+    effect: { expBonus: 0.30 }
   },
-  randomRune: {
-    id: 'randomRune',
-    name: '随机符文',
-    description: '获得一个随机符文',
-    cost: 120,
-    effect: { rune: true }
+  piercingShot: {
+    id: 'piercingShot',
+    name: '穿透弹',
+    description: '本局攻击可以穿透敌人，对一条直线上的所有敌人造成伤害',
+    cost: 200,
+    effect: { piercing: true }
   },
-  reroll: {
-    id: 'reroll',
-    name: '奖励重掷',
-    description: '重新生成当前区域奖励选项',
-    cost: 40,
-    effect: { reroll: true }
+  multiStrike: {
+    id: 'multiStrike',
+    name: '多重攻击',
+    description: '本局每次攻击有30%概率触发额外一次攻击',
+    cost: 220,
+    effect: { multiStrike: 0.30 }
+  },
+  freezeBullet: {
+    id: 'freezeBullet',
+    name: '冰冻弹',
+    description: '本局攻击有20%概率冰冻敌人2秒',
+    cost: 170,
+    effect: { freeze: { chance: 0.20, duration: 2000 } }
+  },
+  slowField: {
+    id: 'slowField',
+    name: '减速力场',
+    description: '本局所有敌人移动速度-30%',
+    cost: 160,
+    effect: { enemySlow: 0.30 }
+  },
+  damageReflect: {
+    id: 'damageReflect',
+    name: '伤害反弹',
+    description: '本局受到伤害时，反弹20%伤害给攻击者',
+    cost: 190,
+    effect: { reflectDamage: 0.20 }
+  },
+  explosionOnKill: {
+    id: 'explosionOnKill',
+    name: '范围爆炸',
+    description: '本局击败敌人时有30%概率产生范围爆炸，对周围敌人造成伤害',
+    cost: 210,
+    effect: { explosionOnKill: { chance: 0.30, radius: 100, damage: 0.5 } }
+  },
+  lifeStealBoost: {
+    id: 'lifeStealBoost',
+    name: '生命窃取增强',
+    description: '本局生命偷取效果翻倍',
+    cost: 140,
+    effect: { lifeStealMultiplier: 2.0 }
+  },
+  luckCharm: {
+    id: 'luckCharm',
+    name: '幸运符',
+    description: '本局金币和经验掉落+25%',
+    cost: 130,
+    effect: { goldBonus: 0.25, expBonus: 0.25 }
+  },
+  invincibilityPotion: {
+    id: 'invincibilityPotion',
+    name: '无敌药水',
+    description: '本局进入关卡后前10秒无敌',
+    cost: 160,
+    effect: { invincibility: 10000 }
+  },
+  critChain: {
+    id: 'critChain',
+    name: '暴击连锁',
+    description: '本局暴击时有50%概率触发连锁暴击，对附近敌人造成伤害',
+    cost: 200,
+    effect: { critChain: { chance: 0.50, radius: 120, damage: 0.6 } }
+  },
+  doubleDamage: {
+    id: 'doubleDamage',
+    name: '双倍伤害',
+    description: '本局前5次攻击造成双倍伤害',
+    cost: 170,
+    effect: { doubleDamage: 5 }
+  },
+  rangeBoost: {
+    id: 'rangeBoost',
+    name: '范围攻击',
+    description: '本局攻击范围扩大50%',
+    cost: 180,
+    effect: { rangeMultiplier: 1.5 }
   }
 }
-
-// 局外货币 & Meta升级
-export const META_CURRENCY_ID = 'souls'
-
-export const META_UPGRADES = [
-  {
-    id: 'start_flask',
-    name: '额外治疗瓶',
-    description: '开局多携带一个治疗瓶（提供50点治疗）。',
-    maxLevel: 2,
-    baseCost: 20,
-    rewards: level => ({ extraFlask: level })
-  },
-  {
-    id: 'loot_quality',
-    name: '掉落品质提升',
-    description: '提高稀有及以上武器的出现率。',
-    maxLevel: 3,
-    baseCost: 30,
-    rewards: level => ({ rarityBias: level * 0.05 })
-  },
-  {
-    id: 'weapon_reroll',
-    name: '武器重铸',
-    description: '每局允许重铸一次武器卷轴，越高级次数越多。',
-    maxLevel: 3,
-    baseCost: 25,
-    rewards: level => ({ rerollCharges: level })
-  },
-  {
-    id: 'banker',
-    name: '金币继承',
-    description: '死亡后保留部分金币（最高60%）。',
-    maxLevel: 3,
-    baseCost: 35,
-    rewards: level => ({ goldRetention: level * 0.2 })
-  }
-]
 
 // 关卡配置
 // 所有关卡默认全部解锁

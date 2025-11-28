@@ -37,7 +37,8 @@ body {
   font-family: 'Courier New', monospace;
   background: #1a1a2e;
   color: #eee;
-  overflow: hidden;
+  overflow-x: hidden;
+  overflow-y: auto;
 }
 
 #app {
@@ -47,7 +48,9 @@ body {
 
 #app-wrapper {
   width: 100%;
-  height: 100%;
+  min-height: 100%;
+  overflow-y: auto;
+  overflow-x: hidden;
 }
 
 .loading-screen {

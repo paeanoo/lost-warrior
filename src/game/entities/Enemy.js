@@ -18,41 +18,68 @@ export class Enemy extends Phaser.Physics.Arcade.Sprite {
     this.isFlying = false
     this.baseY = y
     this.hoverTimer = 0
+    this.isFrozen = false
+    this.freezeTimer = 0
+    this.originalSpeed = 0
 
     switch (type) {
       case ENEMY_TYPES.NORMAL:
         this.health = 20 * difficulty // 降低血量，让战斗更快
         this.maxHealth = this.health
-        this.damage = 4 * difficulty // 降低伤害，让玩家更不容易死
+        this.damage = 8 * difficulty // 增加伤害
         this.speed = 80 + (difficulty * 15) // 从50提升到80
         this.color = 0xff6b6b
         this.accentColor = 0xffb7b7
+        // 普通敌人有概率使用远程攻击
+        this.isRanged = Phaser.Math.Between(0, 100) < 20 // 20%概率是远程
+        if (this.isRanged) {
+          this.rangedAttackRange = 350
+          this.rangedAttackCooldown = 2500
+        }
         break
       case ENEMY_TYPES.ELITE:
         this.health = 40 * difficulty // 降低血量
         this.maxHealth = this.health
-        this.damage = 7 * difficulty // 降低伤害
+        this.damage = 12 * difficulty // 增加伤害
         this.speed = 120 + (difficulty * 20) // 从80提升到120
         this.color = 0xffa500
         this.accentColor = 0xffdf8a
+        // 精英敌人有更高概率使用远程攻击
+        this.isRanged = Phaser.Math.Between(0, 100) < 50 // 50%概率是远程精英
+        if (this.isRanged) {
+          this.rangedAttackRange = 450
+          this.rangedAttackCooldown = 2000
+        }
         break
       case ENEMY_TYPES.BOSS:
         this.health = 150 * difficulty // 降低血量，但保持挑战性
         this.maxHealth = this.health
-        this.damage = 15 * difficulty // 降低伤害
+        this.damage = 25 * difficulty // 增加伤害
         this.speed = 140 + (difficulty * 25) // 从100提升到140
         this.color = 0xff0000
         this.accentColor = 0xff6666
         this.setScale(1.5)
+        // BOSS有更高概率使用远程攻击
+        this.isRanged = Phaser.Math.Between(0, 100) < 60 // 60%概率是远程BOSS
+        if (this.isRanged) {
+          this.rangedAttackRange = 550
+          this.rangedAttackCooldown = 2200
+        }
         break
       case ENEMY_TYPES.SCARAB:
         this.health = 25 * difficulty
         this.maxHealth = this.health
-        this.damage = 6 * difficulty
+        this.damage = 10 * difficulty // 增加伤害
         this.speed = 150 + (difficulty * 18) // 从110提升到150
         this.color = 0xff4b6b
         this.accentColor = 0xffb347
         this.isFlying = true
+        // 飞行敌人有概率使用远程攻击
+        this.isRanged = Phaser.Math.Between(0, 100) < 30 // 30%概率是远程
+        if (this.isRanged) {
+          this.rangedAttackRange = 400
+          this.rangedAttackCooldown = 2000
+        }
         // 为每个甲虫生成随机的飞行参数，让它们的运动各不相同
         this.flightPhase = Phaser.Math.Between(0, 628) / 100 // 0-2π的随机相位
         this.flightSpeed = 0.003 + Math.random() * 0.004 // 0.003-0.007的随机速度
@@ -76,11 +103,17 @@ export class Enemy extends Phaser.Physics.Arcade.Sprite {
       case ENEMY_TYPES.GHOST:
         this.health = 20 * difficulty
         this.maxHealth = this.health
-        this.damage = 4 * difficulty
+        this.damage = 8 * difficulty // 增加伤害
         this.speed = 130 + (difficulty * 15)
         this.color = 0x9b59b6
         this.accentColor = 0xc39bd3
         this.isFlying = true // 幽灵可以飞行
+        // 幽灵有概率使用远程攻击
+        this.isRanged = Phaser.Math.Between(0, 100) < 25 // 25%概率是远程
+        if (this.isRanged) {
+          this.rangedAttackRange = 380
+          this.rangedAttackCooldown = 2300
+        }
         break
       case ENEMY_TYPES.SLIME:
         this.health = 15 * difficulty
@@ -93,11 +126,13 @@ export class Enemy extends Phaser.Physics.Arcade.Sprite {
       case ENEMY_TYPES.ARCHER:
         this.health = 35 * difficulty
         this.maxHealth = this.health
-        this.damage = 8 * difficulty
+        this.damage = 12 * difficulty // 增加伤害
         this.speed = 60 + (difficulty * 10)
         this.color = 0x3498db
         this.accentColor = 0x85c1e9
         this.isRanged = true // 标记为远程攻击
+        this.rangedAttackRange = 500 // 弓箭手攻击范围更远
+        this.rangedAttackCooldown = 1600 // 攻击速度更快
         break
     }
     
@@ -127,6 +162,12 @@ export class Enemy extends Phaser.Physics.Arcade.Sprite {
     this.direction = Phaser.Math.Between(0, 1) === 0 ? -1 : 1
     this.moveTimer = 0
     this.attackCooldown = 0
+    
+    // 远程攻击相关
+    this.projectiles = [] // 存储远程投射物
+    this.rangedAttackRange = 400 // 远程攻击范围
+    this.rangedAttackCooldown = 2000 // 远程攻击冷却时间（毫秒）
+    this.lastRangedAttack = 0 // 上次远程攻击时间
     
     // 死亡状态标记
     this.isDead = false
@@ -613,16 +654,41 @@ export class Enemy extends Phaser.Physics.Arcade.Sprite {
       targetVelocityX = 0
       this.currentMovementState = 'idle'
     } else {
-      // 追踪范围根据敌人类型调整
-      const chaseRange = this.type === ENEMY_TYPES.BOSS ? 600 : 
-                        this.type === ENEMY_TYPES.ELITE ? 500 : 400
+      // 追踪范围根据敌人类型调整 - 大幅增加追踪范围，让敌人更主动
+      const chaseRange = this.type === ENEMY_TYPES.BOSS ? 1200 : 
+                        this.type === ENEMY_TYPES.ELITE ? 1000 : 
+                        this.type === ENEMY_TYPES.ARCHER ? 900 : 800
       
-      if (distance < chaseRange && (onPlatform || this.isFlying)) {
-        // 追踪玩家 - 更积极的追踪
+      // 所有敌人都主动追踪玩家，无论距离多远
+      if (onPlatform || this.isFlying) {
+        // 始终追踪玩家
         this.currentMovementState = 'chasing'
         // 添加方向判断阈值，避免频繁切换方向
         if (Math.abs(dx) > moveThreshold) {
           this.direction = dx > 0 ? 1 : -1
+        }
+        
+        // 根据距离调整速度：越近越快
+        let speedMultiplier = 1.0
+        if (distance < 200) {
+          speedMultiplier = 1.0 // 近距离全速
+        } else if (distance < 400) {
+          speedMultiplier = 0.9
+        } else if (distance < 600) {
+          speedMultiplier = 0.8
+        } else if (distance < 800) {
+          speedMultiplier = 0.7
+        } else {
+          speedMultiplier = 0.6 // 远距离也保持较高速度
+        }
+        
+        // 对于远程攻击敌人，保持一定距离
+        if (this.isRanged && distance < 150) {
+          // 太近了，后退
+          speedMultiplier = -0.5
+        } else if (this.isRanged && distance > 500) {
+          // 太远了，快速接近
+          speedMultiplier = 1.0
         }
         
         // 检查前方是否有平台边缘
@@ -630,47 +696,37 @@ export class Enemy extends Phaser.Physics.Arcade.Sprite {
           // 前方没有平台，停止或转向
           targetVelocityX = 0
         } else {
-          targetVelocityX = this.speed * this.direction
+          targetVelocityX = this.speed * speedMultiplier * this.direction
         }
         
-        // 如果玩家在上方且距离较近，尝试跳跃（仅限非飞行敌人）
-        if (!this.isFlying && Math.abs(dx) < 150 && dy < -50 && this.body.touching.down && onPlatform) {
-          // 有概率跳跃
-          if (Phaser.Math.Between(0, 100) < 30) {
-            this.setVelocityY(-400)
+        // 敌人跳跃逻辑：只在需要到达上方平台时才跳跃，而不是模仿玩家
+        // 检查是否需要跳跃到上方平台：前方有平台边缘，且玩家在上方平台
+        if (!this.isFlying && this.body.touching.down && onPlatform) {
+          // 检查前方是否有平台边缘（需要跳跃）
+          const edgeAhead = !this.hasGroundAhead(this.direction)
+          // 检查玩家是否在上方平台（垂直距离大于100像素）
+          const playerAbove = dy < -100
+          // 检查玩家是否在水平方向的前方
+          const playerAhead = (this.direction > 0 && dx > 0) || (this.direction < 0 && dx < 0)
+          
+          // 只在以下情况跳跃：
+          // 1. 前方有平台边缘，需要跳跃到上方平台
+          // 2. 玩家在上方平台，且敌人在下方平台，需要跳跃才能到达
+          // 3. 玩家在水平方向的前方（不是身后）
+          if (edgeAhead && playerAbove && playerAhead && Math.abs(dx) < 300) {
+            // 检查上方是否有平台可以到达
+            const jumpCooldown = this.lastJumpTime || 0
+            const currentTime = this.scene?.time?.now || 0
+            // 跳跃冷却：避免频繁跳跃
+            if (currentTime - jumpCooldown > 1000) {
+              // 有30%概率跳跃（不是100%，避免所有敌人同时跳跃）
+              if (Phaser.Math.Between(0, 100) < 30) {
+                this.setVelocityY(-400)
+                this.lastJumpTime = currentTime
+              }
+            }
           }
         }
-      } else if (distance < 800 && (onPlatform || this.isFlying)) {
-        // 中等距离：缓慢接近
-        this.currentMovementState = 'approaching'
-        // 添加方向判断阈值
-        if (Math.abs(dx) > moveThreshold) {
-          this.direction = dx > 0 ? 1 : -1
-        }
-        
-        // 检查前方是否有平台边缘
-        if (!this.isFlying && !this.hasGroundAhead(this.direction)) {
-          targetVelocityX = 0
-        } else {
-          targetVelocityX = this.speed * 0.6 * this.direction
-        }
-      } else if (onPlatform || this.isFlying) {
-        // 远距离：随机巡逻或等待
-        this.currentMovementState = 'patrolling'
-        this.moveTimer -= deltaTime
-        if (this.moveTimer <= 0) {
-          this.direction = Phaser.Math.Between(0, 1) === 0 ? -1 : 1
-          this.moveTimer = Phaser.Math.Between(2000, 4000)
-        }
-        
-        // 检查前方是否有平台边缘
-        if (!this.isFlying && !this.hasGroundAhead(this.direction)) {
-          // 前方没有平台，转向
-          this.direction *= -1
-          this.moveTimer = Phaser.Math.Between(1000, 2000)
-        }
-        
-        targetVelocityX = this.speed * 0.4 * this.direction
       }
     }
 
@@ -716,7 +772,7 @@ export class Enemy extends Phaser.Physics.Arcade.Sprite {
     if (this.isFlying) {
       this.body.allowGravity = false
       
-      // 对于甲虫，使用随机化的飞行轨迹
+      // 对于所有飞行敌人，使用自由随机飞行，避免在玩家正上方徘徊
       if (this.type === ENEMY_TYPES.SCARAB) {
         // 更新飞行计时器（使用随机速度）
         this.hoverTimer += deltaTime * this.flightSpeed
@@ -736,11 +792,24 @@ export class Enemy extends Phaser.Physics.Arcade.Sprite {
           this.wanderDirection *= -1
         }
         
-        // 组合水平速度：追踪速度 + 随机游走
-        const finalVelocityX = targetVelocityX + horizontalWander * this.wanderDirection
+        // 避免在玩家正上方：如果敌人在玩家正上方（X坐标接近），添加水平偏移
+        const xDiff = Math.abs(this.x - player.x)
+        let avoidOverheadOffset = 0
+        if (xDiff < 50 && Math.abs(dy) < 100) {
+          // 在玩家正上方，强制水平移动远离
+          avoidOverheadOffset = (this.x < player.x ? -1 : 1) * 80
+        }
+        
+        // 组合水平速度：追踪速度 + 随机游走 + 避免正上方偏移
+        const finalVelocityX = targetVelocityX + horizontalWander * this.wanderDirection + avoidOverheadOffset
         
         // 计算目标Y位置（使用随机高度偏移，让甲虫飞得更高）
-        const targetY = this.baseY + this.heightOffset + hoverY
+        // 避免在玩家正上方时，稍微降低高度
+        let heightOffset = this.heightOffset
+        if (xDiff < 50 && dy < 0) {
+          heightOffset += 30 // 降低高度，避免在玩家正上方
+        }
+        const targetY = this.baseY + heightOffset + hoverY
         
         // 使用速度移动，而不是直接设置位置
         // 水平移动：使用计算的速度
@@ -751,13 +820,30 @@ export class Enemy extends Phaser.Physics.Arcade.Sprite {
         const verticalSpeed = yDiff * 0.1 + verticalVelocity // 平滑移动到目标位置 + 浮动速度
         this.setVelocityY(verticalSpeed)
       } else {
-        // 其他飞行敌人（如幽灵）保持原有逻辑
+        // 其他飞行敌人（如幽灵）使用改进的随机飞行
         this.hoverTimer += deltaTime * 0.005
+        
+        // 避免在玩家正上方
+        const xDiff = Math.abs(this.x - player.x)
+        let avoidOverheadOffset = 0
+        if (xDiff < 50 && Math.abs(dy) < 100) {
+          // 在玩家正上方，强制水平移动远离
+          avoidOverheadOffset = (this.x < player.x ? -1 : 1) * 100
+        }
+        
+        // 随机垂直浮动
         const hoverY = Math.sin(this.hoverTimer * 4) * 15
-        const targetY = this.baseY + hoverY
+        // 添加随机水平游走
+        const randomWander = (Math.random() - 0.5) * 40
+        
+        // 计算目标Y位置，避免在玩家正上方时降低高度
+        let targetY = this.baseY + hoverY
+        if (xDiff < 50 && dy < 0) {
+          targetY += 40 // 降低高度
+        }
         
         // 使用速度移动
-        this.setVelocityX(targetVelocityX)
+        this.setVelocityX(targetVelocityX + avoidOverheadOffset + randomWander)
         const yDiff = targetY - this.y
         const verticalSpeed = yDiff * 0.1 + Math.sin(this.hoverTimer * 5) * 20
         this.setVelocityY(verticalSpeed)
@@ -775,6 +861,23 @@ export class Enemy extends Phaser.Physics.Arcade.Sprite {
     // 攻击冷却
     if (this.attackCooldown > 0) {
       this.attackCooldown -= deltaTime
+    }
+    
+    // 远程攻击逻辑
+    if (this.isRanged && !this.isDead) {
+      this.lastRangedAttack += deltaTime
+      
+      // 检查是否在攻击范围内且冷却完成
+      if (distance <= this.rangedAttackRange && 
+          distance > 80 && // 保持一定距离，不贴脸攻击
+          this.lastRangedAttack >= this.rangedAttackCooldown &&
+          (onPlatform || this.isFlying)) {
+        this.performRangedAttack(player)
+        this.lastRangedAttack = 0
+      }
+      
+      // 更新投射物
+      this.updateProjectiles(deltaTime)
     }
     
     // 更新动画方向
@@ -821,6 +924,46 @@ export class Enemy extends Phaser.Physics.Arcade.Sprite {
     }
     
     return this.health <= 0
+  }
+  
+  freeze(duration) {
+    if (this.isFrozen) return
+    
+    this.isFrozen = true
+    this.freezeTimer = duration
+    this.originalSpeed = this.speed
+    this.speed = 0
+    
+    // 冰冻特效
+    this.setTint(0x00ffff)
+    
+    // 创建冰冻粒子效果
+    for (let i = 0; i < 10; i++) {
+      const particle = this.scene.add.graphics()
+      particle.fillStyle(0x00ffff, 0.8)
+      particle.fillCircle(0, 0, 3)
+      particle.x = this.x + Phaser.Math.Between(-20, 20)
+      particle.y = this.y + Phaser.Math.Between(-20, 20)
+      
+      this.scene.tweens.add({
+        targets: particle,
+        y: particle.y - 20,
+        alpha: 0,
+        duration: 1000,
+        onComplete: () => particle.destroy()
+      })
+    }
+  }
+  
+  updateFreeze(delta) {
+    if (this.isFrozen) {
+      this.freezeTimer -= delta
+      if (this.freezeTimer <= 0) {
+        this.isFrozen = false
+        this.speed = this.originalSpeed
+        this.clearTint()
+      }
+    }
   }
   
   showDamageNumber(damage) {
@@ -946,10 +1089,15 @@ export class Enemy extends Phaser.Physics.Arcade.Sprite {
       }
       
       // 检查并恢复AudioContext状态，确保在用户交互后启动
+      // 不能恢复已关闭的 AudioContext
       if (audioContext.state === 'suspended') {
         audioContext.resume().catch(error => {
           console.warn('无法恢复AudioContext:', error)
+          return // 如果恢复失败，直接返回
         })
+      } else if (audioContext.state === 'closed') {
+        // 如果已关闭，无法使用，直接返回
+        return
       }
       
       const oscillator = audioContext.createOscillator()
@@ -981,6 +1129,9 @@ export class Enemy extends Phaser.Physics.Arcade.Sprite {
       this.scene.handleEnemyDefeated(this)
     }
     this.isDead = true
+    
+    // 清理所有投射物
+    this.cleanupProjectiles()
     
     // 立即设置为非活跃状态，避免继续更新和碰撞
     this.setActive(false)
@@ -1119,6 +1270,211 @@ export class Enemy extends Phaser.Physics.Arcade.Sprite {
       }
     } catch (e) {
       // 静默失败
+    }
+  }
+  
+  // 执行远程攻击
+  performRangedAttack(player) {
+    if (!this.scene || !player || !player.active) return
+    
+    // 停止移动，准备攻击
+    this.setVelocityX(0)
+    
+    // 计算方向
+    const dx = player.x - this.x
+    const dy = player.y - this.y
+    const distance = Math.sqrt(dx * dx + dy * dy)
+    const angle = Math.atan2(dy, dx)
+    
+    // 创建投射物
+    const projectile = this.scene.add.circle(this.x, this.y, 6, this.color, 1)
+    this.scene.physics.add.existing(projectile)
+    projectile.body.setAllowGravity(false)
+    
+    // 设置投射物速度
+    const speed = 250
+    projectile.body.setVelocity(
+      Math.cos(angle) * speed,
+      Math.sin(angle) * speed
+    )
+    
+    // 添加投射物属性
+    projectile.damage = this.damage
+    projectile.owner = this
+    projectile.lifetime = 2000 // 2秒后自动消失
+    
+    // 添加视觉效果
+    const glow = this.scene.add.circle(this.x, this.y, 8, this.accentColor, 0.5)
+    glow.setDepth(10)
+    projectile.glow = glow
+    
+    // 存储投射物
+    if (!this.projectiles) {
+      this.projectiles = []
+    }
+    this.projectiles.push(projectile)
+    
+    // 创建发射特效
+    this.createRangedAttackEffect()
+  }
+  
+  // 创建远程攻击特效
+  createRangedAttackEffect() {
+    // 创建发射闪光
+    const flash = this.scene.add.circle(this.x, this.y, 15, this.accentColor, 0.8)
+    flash.setDepth(10)
+    this.scene.tweens.add({
+      targets: flash,
+      scale: 2,
+      alpha: 0,
+      duration: 200,
+      onComplete: () => flash.destroy()
+    })
+    
+    // 创建粒子效果
+    for (let i = 0; i < 5; i++) {
+      const particle = this.scene.add.circle(
+        this.x + Phaser.Math.Between(-5, 5),
+        this.y + Phaser.Math.Between(-5, 5),
+        Phaser.Math.Between(2, 4),
+        this.color,
+        0.9
+      )
+      particle.setDepth(10)
+      
+      const angle = Phaser.Math.Between(0, 360) * Math.PI / 180
+      const speed = Phaser.Math.Between(50, 100)
+      
+      this.scene.tweens.add({
+        targets: particle,
+        x: particle.x + Math.cos(angle) * speed,
+        y: particle.y + Math.sin(angle) * speed,
+        alpha: 0,
+        scale: 0,
+        duration: 300,
+        onComplete: () => particle.destroy()
+      })
+    }
+  }
+  
+  // 更新投射物
+  updateProjectiles(deltaTime) {
+    if (!this.scene || !this.projectiles) return
+    
+    for (let i = this.projectiles.length - 1; i >= 0; i--) {
+      const projectile = this.projectiles[i]
+      
+      if (!projectile || !projectile.active) {
+        this.projectiles.splice(i, 1)
+        continue
+      }
+      
+      // 更新生命周期
+      if (projectile.lifetime !== undefined) {
+        projectile.lifetime -= deltaTime
+        if (projectile.lifetime <= 0) {
+          this.destroyProjectile(projectile, i)
+          continue
+        }
+      }
+      
+      // 更新发光效果位置
+      if (projectile.glow && projectile.glow.active) {
+        projectile.glow.setPosition(projectile.x, projectile.y)
+      }
+      
+      // 检查与玩家的碰撞
+      if (this.scene.player && this.scene.player.active) {
+        const distance = Phaser.Math.Distance.Between(
+          projectile.x, projectile.y,
+          this.scene.player.x, this.scene.player.y
+        )
+        
+        if (distance < 20) {
+          // 命中玩家
+          this.scene.player.takeDamage(projectile.damage)
+          this.destroyProjectile(projectile, i)
+          
+          // 创建命中特效
+          this.createProjectileHitEffect(projectile.x, projectile.y)
+        }
+      }
+      
+      // 检查与平台的碰撞
+      if (this.scene.platforms) {
+        const hitPlatform = this.scene.physics.overlap(projectile, this.scene.platforms)
+        if (hitPlatform) {
+          this.destroyProjectile(projectile, i)
+          this.createProjectileHitEffect(projectile.x, projectile.y)
+        }
+      }
+    }
+  }
+  
+  // 创建投射物命中特效
+  createProjectileHitEffect(x, y) {
+    // 创建爆炸效果
+    for (let i = 0; i < 8; i++) {
+      const particle = this.scene.add.circle(
+        x + Phaser.Math.Between(-10, 10),
+        y + Phaser.Math.Between(-10, 10),
+        Phaser.Math.Between(2, 4),
+        this.accentColor,
+        0.9
+      )
+      particle.setDepth(10)
+      
+      const angle = Phaser.Math.Between(0, 360) * Math.PI / 180
+      const speed = Phaser.Math.Between(50, 150)
+      
+      this.scene.tweens.add({
+        targets: particle,
+        x: particle.x + Math.cos(angle) * speed,
+        y: particle.y + Math.sin(angle) * speed,
+        alpha: 0,
+        scale: 0,
+        duration: 400,
+        onComplete: () => particle.destroy()
+      })
+    }
+    
+    // 创建冲击波
+    const shockwave = this.scene.add.circle(x, y, 5, this.color, 0.6)
+    shockwave.setDepth(10)
+    this.scene.tweens.add({
+      targets: shockwave,
+      radius: 30,
+      alpha: 0,
+      duration: 300,
+      onComplete: () => shockwave.destroy()
+    })
+  }
+  
+  // 销毁投射物
+  destroyProjectile(projectile, index) {
+    if (projectile.glow && projectile.glow.active) {
+      projectile.glow.destroy()
+    }
+    if (projectile.active) {
+      projectile.destroy()
+    }
+    if (index !== undefined && this.projectiles && this.projectiles[index] === projectile) {
+      this.projectiles.splice(index, 1)
+    }
+  }
+  
+  // 清理所有投射物（敌人死亡时调用）
+  cleanupProjectiles() {
+    if (this.projectiles) {
+      this.projectiles.forEach(projectile => {
+        if (projectile && projectile.active) {
+          if (projectile.glow && projectile.glow.active) {
+            projectile.glow.destroy()
+          }
+          projectile.destroy()
+        }
+      })
+      this.projectiles = []
     }
   }
 }

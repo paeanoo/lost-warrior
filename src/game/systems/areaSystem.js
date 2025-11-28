@@ -1,5 +1,5 @@
 // 区域系统管理
-import { AREA_CONFIG, ENEMY_COMPOSITIONS, RUNE_RARITY_WEIGHTS, RUNES } from '../../config/gameConfig'
+import { AREA_CONFIG, ENEMY_COMPOSITIONS, RUNE_RARITY_WEIGHTS, RUNES, WEAPONS } from '../../config/gameConfig'
 
 export class AreaSystem {
   constructor(levelId) {
@@ -240,18 +240,56 @@ export class RuneSystem {
   }
   
   // 生成三选一奖励选项
-  static generateRewardOptions(areaId, playerStrength = 0) {
+  static generateRewardOptions(areaId, playerStrength = 0, unlockedWeapons = []) {
     const options = []
+    const roll = Math.random()
+    
+    // 30%概率武器奖励（如果区域是2、4、6，且有未解锁的武器）
+    if (roll < 0.3 && (areaId === 2 || areaId === 4 || areaId === 6)) {
+      // 尝试添加武器选项
+      const allWeapons = Object.values(WEAPONS)
+      const availableWeapons = allWeapons.filter(w => !unlockedWeapons.includes(w.id))
+      
+      if (availableWeapons.length > 0) {
+        // 随机选择1-2个武器
+        const weaponCount = Math.min(2, availableWeapons.length)
+        const shuffled = [...availableWeapons].sort(() => Math.random() - 0.5)
+        for (let i = 0; i < weaponCount && options.length < 3; i++) {
+          options.push({
+            type: 'weapon',
+            data: shuffled[i]
+          })
+        }
+        
+        // 如果武器选项少于3个，补充符文或属性
+        while (options.length < 3) {
+          if (Math.random() < 0.5) {
+            options.push({
+              type: 'rune',
+              data: RuneSystem.generateRandomRune(areaId)
+            })
+          } else {
+            const statOptions = [
+              { type: 'stat', name: '攻击力+10%', effect: { attackPercent: 0.1 } },
+              { type: 'stat', name: '最大生命值+20', effect: { maxHealth: 20 } },
+              { type: 'stat', name: '防御力+10%', effect: { defensePercent: 0.1 } }
+            ]
+            options.push(statOptions[Math.floor(Math.random() * statOptions.length)])
+          }
+        }
+        return options.slice(0, 3)
+      }
+    }
     
     // 60%概率符文奖励
-    if (Math.random() < 0.6) {
+    if (roll < 0.6) {
       for (let i = 0; i < 3; i++) {
         options.push({
           type: 'rune',
           data: RuneSystem.generateRandomRune(areaId)
         })
       }
-    } else if (Math.random() < 0.25) {
+    } else if (roll < 0.85) {
       // 25%概率属性提升
       const statOptions = [
         { type: 'stat', name: '攻击力+10%', effect: { attackPercent: 0.1 } },

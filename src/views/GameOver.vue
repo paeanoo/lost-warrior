@@ -14,7 +14,7 @@
           <span>获得经验: {{ rewards.exp }}</span>
         </div>
         <div class="stat-item">
-          <span>收集灵魂碎片: {{ souls }}</span>
+        <span>获得金币: {{ rewards.gold }}</span>
         </div>
         <div v-if="isVictory" class="stat-item">
           <span>新解锁: {{ unlockedItems.join(', ') || '无' }}</span>
@@ -47,7 +47,6 @@ export default {
       gold: parseInt(route.query.gold) || 0,
       exp: parseInt(route.query.exp) || 0
     }
-    const souls = parseInt(route.query.souls) || 0
     
     const unlockedItems = ref([])
     
@@ -67,13 +66,8 @@ export default {
     }
     
     const nextLevel = () => {
-      const playerData = Storage.getOrCreatePlayerData()
-      const nextLevelId = playerData.currentLevel || (levelId + 1)
-      if (LEVELS.find(l => l.id === nextLevelId)) {
-        router.push(`/game/${nextLevelId}`)
-      } else {
-        router.push('/levels')
-      }
+      // 跳转到关卡选择界面，让玩家选择下一关
+      router.push('/levels')
     }
     
     const backToMenu = () => {
@@ -84,7 +78,6 @@ export default {
       isVictory,
       levelId,
       rewards,
-      souls,
       unlockedItems,
       retry,
       nextLevel,

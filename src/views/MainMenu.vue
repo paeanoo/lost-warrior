@@ -64,8 +64,8 @@
             <span class="info-value">⭐ {{ playerData.exp || 0 }}</span>
           </div>
           <div class="info-item">
-            <span class="info-key">灵魂碎片:</span>
-            <span class="info-value">✨ {{ playerData.metaCurrency || 0 }}</span>
+            <span class="info-key">已解锁武器:</span>
+            <span class="info-value">{{ (playerData.unlockedWeapons || []).length }}</span>
           </div>
         </div>
       </div>
@@ -77,14 +77,9 @@
           <span class="btn-text">开始游戏</span>
           <span class="btn-arrow">→</span>
         </button>
-        <button @click="continueGame" class="menu-btn" :disabled="!hasSaveData">
-          <span class="btn-icon">▶</span>
-          <span class="btn-text">继续游戏</span>
-          <span class="btn-arrow">→</span>
-        </button>
-        <button @click="openMetaLab" class="menu-btn" :disabled="!hasSaveData">
-          <span class="btn-icon">⚗️</span>
-          <span class="btn-text">进阶实验室</span>
+        <button @click="openShop" class="menu-btn" :disabled="!hasSaveData">
+          <span class="btn-icon">🛒</span>
+          <span class="btn-text">商店</span>
           <span class="btn-arrow">→</span>
         </button>
         <button @click="showSettings" class="menu-btn">
@@ -172,17 +167,8 @@ export default {
       await Storage.savePlayerData(playerData)
       this.$router.push('/levels')
     },
-    continueGame() {
-      // 继续游戏：从上次保存的关卡开始
-      const playerData = Storage.getOrCreatePlayerData()
-      const lastLevel = playerData.currentLevel || playerData.completedLevels?.length > 0 
-        ? (playerData.completedLevels[playerData.completedLevels.length - 1] + 1)
-        : 1
-      // 直接进入上次的关卡
-      this.$router.push(`/game/${lastLevel}`)
-    },
-    openMetaLab() {
-      this.$router.push('/meta')
+    openShop() {
+      this.$router.push('/shop')
     },
     showSettings() {
       this.$router.push('/settings')

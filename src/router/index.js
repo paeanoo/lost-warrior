@@ -3,10 +3,12 @@ import MainMenu from '../views/MainMenu.vue'
 import LevelSelect from '../views/LevelSelect.vue'
 import GameScene from '../views/GameScene.vue'
 import GameOver from '../views/GameOver.vue'
-import MetaLab from '../views/MetaLab.vue'
 import Auth from '../views/Auth.vue'
 import Settings from '../views/Settings.vue'
 import Diagnostic from '../pages/Diagnostic.vue'
+import PlayerStats from '../views/PlayerStats.vue'
+import Shop from '../views/Shop.vue'
+import Attributes from '../views/Attributes.vue'
 
 const routes = [
   {
@@ -35,11 +37,6 @@ const routes = [
     component: GameOver
   },
   {
-    path: '/meta',
-    name: 'MetaLab',
-    component: MetaLab
-  },
-  {
     path: '/settings',
     name: 'Settings',
     component: Settings
@@ -48,6 +45,21 @@ const routes = [
     path: '/diagnostic',
     name: 'Diagnostic',
     component: Diagnostic
+  },
+  {
+    path: '/stats',
+    name: 'PlayerStats',
+    component: PlayerStats
+  },
+  {
+    path: '/shop',
+    name: 'Shop',
+    component: Shop
+  },
+  {
+    path: '/attributes',
+    name: 'Attributes',
+    component: Attributes
   }
 ]
 

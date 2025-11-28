@@ -196,10 +196,8 @@ export class Item extends Phaser.Physics.Arcade.Sprite {
           player.scene.offerScrollChoice()
         }
         break
-      case 'metaSoul':
-        if (player.scene.collectMetaSoul) {
-          player.scene.collectMetaSoul(this.itemData.value || 1)
-        }
+      case 'relicShard':
+        this.applyRelicShardReward(player)
         break
     }
   }
@@ -233,6 +231,29 @@ export class Item extends Phaser.Physics.Arcade.Sprite {
         })
         break
     }
+  }
+
+  applyRelicShardReward(player) {
+    const scene = player.scene
+    const roll = Phaser.Math.Between(0, 2)
+    if (roll === 0) {
+      if (scene.grantReward) {
+        scene.grantReward(40, 0)
+      } else {
+        player.scene.playerData.gold = (player.scene.playerData.gold || 0) + 40
+      }
+      scene.showFloatingText(player.x, player.y - 40, '+40 金币', 0xffd700)
+    } else if (roll === 1) {
+      const heal = 35
+      player.health = Math.min(player.maxHealth, player.health + heal)
+      scene.showFloatingText(player.x, player.y - 40, `治疗 +${heal}`, 0x6bffb4)
+    } else {
+      const newAttack = (player.scene.playerData.attack || player.attack) + 2
+      player.scene.playerData.attack = newAttack
+      player.attack = newAttack
+      scene.showFloatingText(player.x, player.y - 40, '攻击力提升', 0xff8844)
+    }
+    scene.updateUI()
   }
   
   playPickupAnimation() {
