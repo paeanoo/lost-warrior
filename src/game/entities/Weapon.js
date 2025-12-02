@@ -291,11 +291,17 @@ export class Weapon {
             // 显示暴击特效
             this.scene.showFloatingText(enemy.x, enemy.y - 30, `暴击! ${totalDamage}`, 0xff00ff, 24)
             
-            // 应用暴击连锁效果
+            // 应用永久道具的暴击连锁效果
             if (this.scene?.activeItemEffects?.critChain && 
                 Math.random() < this.scene.activeItemEffects.critChain.chance) {
               this.createCritChainEffect(enemy.x, enemy.y, totalDamage)
             }
+          }
+          
+          // 应用临时道具的闪电链效果
+          if (this.scene?.tempItemEffects?.tempLightningChain && 
+              Math.random() < this.scene.tempItemEffects.tempLightningChain.chance) {
+            this.createLightningChainEffect(enemy.x, enemy.y, totalDamage)
           }
           
           const killed = enemy.takeDamage(totalDamage)
@@ -1044,6 +1050,7 @@ export class Weapon {
     this.createShootEffect(this.player.x, this.player.y, direction)
     
     // 投射物碰撞检测
+    const piercedEnemies = new Set() // 记录已穿透的敌人，避免重复伤害
     enemies.forEach(enemy => {
       if (!enemy || !enemy.active) return
       
@@ -1051,13 +1058,28 @@ export class Weapon {
         // 检查敌人是否已死亡或投射物是否已销毁
         if (enemy.isDead || !enemy.active || !projectile.active) return
         
+        // 如果已穿透过这个敌人，跳过
+        if (piercedEnemies.has(enemy)) return
+        
         const damage = projectile.getDamage(enemy)
         const killed = enemy.takeDamage(damage)
         this.applyAffixOnHit(enemy, damage, killed)
-        // 创建命中爆炸效果
+        
+        // 标记已穿透
+        piercedEnemies.add(enemy)
+        
+        // 检查是否有穿透效果
+        const hasPiercing = this.scene?.activeItemEffects?.piercing
+        if (hasPiercing) {
+          // 穿透模式：不销毁投射物，继续前进
+          // 创建较小的命中效果
+          this.createProjectileHit(projectile.x, projectile.y)
+        } else {
+          // 普通模式：命中后销毁
         this.createProjectileHit(projectile.x, projectile.y)
         if (projectile.active) {
           projectile.destroy()
+          }
         }
         // 注意：不在这里移除敌人，让GameScene统一处理
       })
@@ -2102,11 +2124,15 @@ export class Weapon {
         return
       }
       
-      // 如果处于 suspended 状态，尝试恢复
+      // 如果处于 suspended 状态，尝试恢复（确保不是 closed 状态）
       if (audioContext.state === 'suspended') {
-        audioContext.resume().catch(() => {
-          return // 恢复失败，直接返回
+        audioContext.resume().catch((error) => {
+          // 如果恢复失败（可能是 closed 状态），静默处理
+          return
         })
+      } else if (audioContext.state === 'closed') {
+        // 如果已经关闭，无法使用
+        return
       }
       
       const oscillator = audioContext.createOscillator()
@@ -2129,6 +2155,79 @@ export class Weapon {
       // 如果Web Audio API不可用，静默失败
       console.log('Audio not available')
     }
+  }
+  
+  // 创建闪电链效果
+  createLightningChainEffect(x, y, baseDamage) {
+    if (!this.scene || !this.scene.tempItemEffects?.tempLightningChain) return
+    
+    const config = this.scene.tempItemEffects.tempLightningChain
+    const radius = config.radius || 150
+    const damageMultiplier = config.damage || 0.4
+    const chainDamage = Math.floor(baseDamage * damageMultiplier)
+    
+    // 找到附近的敌人
+    const nearbyEnemies = this.scene.enemies.filter(enemy => {
+      if (!enemy || enemy.isDead || !enemy.active) return false
+      const dx = enemy.x - x
+      const dy = enemy.y - y
+      const distance = Math.sqrt(dx * dx + dy * dy)
+      return distance <= radius
+    })
+    
+    if (nearbyEnemies.length === 0) return
+    
+    // 对每个附近敌人造成伤害
+    nearbyEnemies.forEach(enemy => {
+      const dx = enemy.x - x
+      const dy = enemy.y - y
+      const distance = Math.sqrt(dx * dx + dy * dy)
+      
+      // 创建闪电视觉效果
+      const lightning = this.scene.add.graphics()
+      lightning.lineStyle(3, 0xffff00, 0.9)
+      lightning.beginPath()
+      lightning.moveTo(x, y)
+      
+      // 创建锯齿状闪电路径
+      const steps = 8
+      for (let i = 1; i <= steps; i++) {
+        const t = i / steps
+        const targetX = x + dx * t + Phaser.Math.Between(-10, 10)
+        const targetY = y + dy * t + Phaser.Math.Between(-10, 10)
+        lightning.lineTo(targetX, targetY)
+      }
+      lightning.strokePath()
+      
+      // 添加闪电粒子
+      for (let i = 0; i < 5; i++) {
+        const t = Math.random()
+        const px = x + dx * t
+        const py = y + dy * t
+        const spark = this.scene.add.circle(px, py, 4, 0xffff00, 1)
+        this.scene.tweens.add({
+          targets: spark,
+          alpha: 0,
+          scale: 0,
+          duration: 200,
+          onComplete: () => spark.destroy()
+        })
+      }
+      
+      // 淡出闪电
+      this.scene.tweens.add({
+        targets: lightning,
+        alpha: 0,
+        duration: 300,
+        onComplete: () => lightning.destroy()
+      })
+      
+      // 造成伤害
+      enemy.takeDamage(chainDamage)
+      this.scene.showFloatingText(enemy.x, enemy.y - 30, `闪电 ${chainDamage}`, 0xffff00)
+    })
+    
+    this.scene.showFloatingText(x, y - 20, '⚡ 闪电链!', 0xffff00)
   }
   
   update(delta) {

@@ -52,9 +52,8 @@ export class Checkpoint extends Phaser.Physics.Arcade.Sprite {
     
     // 生成纹理
     graphics.generateTexture('checkpoint', 32, 32)
-    graphics.destroy()
     
-    // 创建激活状态的纹理
+    // 创建激活状态的纹理（重用同一个graphics，生成完再销毁）
     graphics.clear()
     graphics.fillStyle(0x00ff00)
     graphics.fillCircle(16, 16, 12)
@@ -69,6 +68,12 @@ export class Checkpoint extends Phaser.Physics.Arcade.Sprite {
     
     // 生成激活纹理
     graphics.generateTexture('checkpoint_active', 32, 32)
+    
+    // 生成粒子纹理（用于激活特效）
+    graphics.clear()
+    graphics.fillStyle(0xffd700)
+    graphics.fillCircle(4, 4, 4)
+    graphics.generateTexture('checkpoint_particle', 8, 8)
     graphics.destroy()
   }
   
@@ -122,19 +127,21 @@ export class Checkpoint extends Phaser.Physics.Arcade.Sprite {
   // 播放激活效果
   playActivateEffect() {
     // 创建激活粒子效果
-    const particles = this.scene.add.particles('').createEmitter({
-      x: this.x,
-      y: this.y,
-      speed: { min: -100, max: 100 },
-      angle: { min: 0, max: 360 },
-      scale: { start: 1, end: 0 },
-      alpha: { start: 1, end: 0 },
-      quantity: 10,
-      duration: 500,
-      on: false
-    })
-    
-    particles.explode(10)
+    const particleTexture = this.scene.textures.exists('checkpoint_particle') ? 'checkpoint_particle' : null
+    if (particleTexture) {
+      const emitter = this.scene.add.particles(particleTexture, {
+        speed: { min: -120, max: 120 },
+        angle: { min: 0, max: 360 },
+        scale: { start: 1, end: 0 },
+        alpha: { start: 1, end: 0 },
+        lifespan: 500,
+        gravityY: 0
+      })
+      emitter.explode(12, this.x, this.y)
+      this.scene.time.delayedCall(600, () => {
+        emitter.destroy()
+      })
+    }
     
     // 播放激活声音（如果存在）
     if (this.scene.sound && this.scene.sound.sounds.checkpoint) {

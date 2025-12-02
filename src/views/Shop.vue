@@ -364,20 +364,6 @@ export default {
         await authService.saveGameData(updatedData)
       }
       this.refreshData()
-      
-      const statNames = {
-        health: '生命值',
-        attack: '攻击力',
-        defense: '防御力',
-        speed: '移动速度',
-        critRate: '暴击率',
-        critDamage: '暴击伤害',
-        healthRegen: '生命恢复',
-        attackSpeed: '攻击速度',
-        lifeSteal: '生命偷取',
-        damageReduction: '伤害减免'
-      }
-      alert(`成功提升${statNames[statKey] || statKey}!`)
     },
     getWeaponName(weaponId) {
       return WEAPONS[weaponId]?.name || weaponId
@@ -432,12 +418,62 @@ export default {
       }
       
       this.refreshData()
-      alert(`成功将${this.getWeaponName(weaponId)}升级到等级 ${newLevel}!`)
     },
     generateShopOffers() {
       const pool = Object.values(SHOP_ITEMS)
-      const shuffled = [...pool].sort(() => Math.random() - 0.5)
+      
+      // 过滤掉已经购买过的临时道具
+      // 临时道具购买后会添加到tempItemEffects中，如果tempItemEffects中有对应的效果键，说明已经购买过了
+      const filteredPool = pool.filter(item => {
+        // 永久道具总是可以购买
+        if (item.permanent !== false) {
+          return true
+        }
+        
+        // 临时道具：检查是否已经购买过
+        const tempEffects = this.playerData.tempItemEffects
+        
+        // 如果tempItemEffects为null或不存在，说明已经使用过了（上一局结束后被清除），不应该再出现
+        if (!tempEffects || tempEffects === null) {
+          return false
+        }
+        
+        // 如果tempItemEffects是空对象{}，说明还没有购买任何临时道具，应该显示
+        if (Object.keys(tempEffects).length === 0) {
+          return true
+        }
+        
+        // 如果tempItemEffects存在且有内容，检查是否有对应的效果键
+        const effectKey = this.getTempEffectKey(item.effect)
+        if (effectKey) {
+          // 如果已经有对应的效果键，说明已经购买过了，不应该再出现
+          // 如果还没有对应的效果键，说明还没有购买，应该显示
+          return !(tempEffects[effectKey] !== undefined && tempEffects[effectKey] !== null)
+        }
+        
+        // 没有对应的效果键，不应该出现
+        return false
+      })
+      
+      const shuffled = [...filteredPool].sort(() => Math.random() - 0.5)
       this.shopOffers = shuffled.slice(0, 4)
+    },
+    getTempEffectKey(effect) {
+      // 根据effect对象找到对应的临时效果键
+      if (!effect) return null
+      
+      const tempEffectKeys = [
+        'tempExtraGoldDrop', 'tempExpOrbDrop',
+        'tempLightningChain', 'tempKillHeal', 'tempEnemySlow', 'tempShield'
+      ]
+      
+      for (const key of tempEffectKeys) {
+        if (effect[key] !== undefined && effect[key] !== null) {
+          return key
+        }
+      }
+      
+      return null
     },
     canBuyOffer(offer) {
       return (this.playerData.gold || 0) >= offer.cost
@@ -447,7 +483,6 @@ export default {
     },
     async refreshOffers() {
       if (!this.canRefreshOffers()) {
-        alert('金币不足，无法刷新')
         return
       }
       const newGold = (this.playerData.gold || 0) - this.refreshCost
@@ -462,23 +497,37 @@ export default {
       this.refreshData()
     },
     async buyOffer(offer) {
-      if (!this.canBuyOffer(offer)) return
-      const updates = {
-        gold: (this.playerData.gold || 0) - offer.cost
+      if (!this.canBuyOffer(offer)) {
+        return
       }
-      const message = this.applyShopItemEffect(offer.effect || {}, updates)
-      // 更新数据（会合并到完整数据中）
-      const updatedData = await Storage.updatePlayerData(updates)
-      // 同步到云端（传入完整数据，而不是部分更新）
-      const { authService } = await import('../services/auth')
-      if (authService.user) {
-        await authService.saveGameData(updatedData)
+      if (!offer) {
+        console.error('道具数据为空')
+        return
       }
-      this.shopOffers = this.shopOffers.filter(item => item.id !== offer.id)
-      this.refreshData()
-      alert(message || `已购买 ${offer.name}`)
+      try {
+        const updates = {
+          gold: (this.playerData.gold || 0) - offer.cost
+        }
+        this.applyShopItemEffect(offer.effect || {}, updates, offer)
+        console.log('购买道具 - updates:', updates)
+        // 更新数据（会合并到完整数据中）
+        const updatedData = await Storage.updatePlayerData(updates)
+        console.log('购买道具 - updatedData:', updatedData)
+        console.log('购买道具 - updatedData.tempItemEffects:', updatedData.tempItemEffects)
+        // 同步到云端（传入完整数据，而不是部分更新）
+        const { authService } = await import('../services/auth')
+        if (authService.user) {
+          await authService.saveGameData(updatedData)
+        }
+        this.shopOffers = this.shopOffers.filter(item => item.id !== offer.id)
+        // 更新本地 playerData，确保响应式更新
+        this.playerData = updatedData
+        this.$forceUpdate()
+      } catch (error) {
+        console.error('购买道具失败:', error)
+      }
     },
-    applyShopItemEffect(effect, updates) {
+    applyShopItemEffect(effect, updates, offer) {
       const notes = []
       const data = this.playerData
       // 局外购买时，heal效果应该只增加最大生命值，不直接回复生命值
@@ -561,7 +610,119 @@ export default {
         choice.apply()
         notes.push(choice.label)
       }
-      return notes.join('，') || '购买成功'
+      
+      // 判断是否为永久道具（默认永久，除非明确标记为false）
+      const isPermanent = !offer || offer.permanent !== false
+      
+      if (isPermanent) {
+        // 处理永久道具效果，合并到 activeItemEffects
+        const permanentEffects = [
+          'shield', 'expBonus', 'goldBonus', 'piercing', 'multiStrike',
+          'freeze', 'enemySlow', 'reflectDamage', 'explosionOnKill',
+          'lifeStealMultiplier', 'invincibility', 'critChain', 'doubleDamage', 'rangeMultiplier'
+        ]
+        
+        let hasItemEffect = false
+        const currentActiveEffects = data.activeItemEffects || {}
+        const mergedEffects = { ...currentActiveEffects }
+        
+        for (const effectKey of permanentEffects) {
+          if (effect[effectKey] !== undefined && effect[effectKey] !== null) {
+            hasItemEffect = true
+            // 合并效果：对于数值类型，如果是数组或对象则合并，否则覆盖
+            if (effectKey === 'freeze' || effectKey === 'explosionOnKill' || effectKey === 'critChain') {
+              // 对象类型效果，直接覆盖
+              mergedEffects[effectKey] = effect[effectKey]
+            } else if (effectKey === 'goldBonus' || effectKey === 'expBonus') {
+              // 加成效果，累加
+              mergedEffects[effectKey] = (mergedEffects[effectKey] || 0) + (effect[effectKey] || 0)
+            } else if (effectKey === 'shield') {
+              // 护盾值，累加
+              mergedEffects[effectKey] = (mergedEffects[effectKey] || 0) + (effect[effectKey] || 0)
+            } else if (effectKey === 'invincibility') {
+              // 无敌时间，取较大值
+              mergedEffects[effectKey] = Math.max(mergedEffects[effectKey] || 0, effect[effectKey] || 0)
+            } else if (effectKey === 'doubleDamage') {
+              // 双倍伤害次数，累加
+              mergedEffects[effectKey] = (mergedEffects[effectKey] || 0) + (effect[effectKey] || 0)
+            } else if (effectKey === 'rangeMultiplier') {
+              // 范围倍率，相乘
+              mergedEffects[effectKey] = (mergedEffects[effectKey] || 1) * (effect[effectKey] || 1)
+            } else if (effectKey === 'lifeStealMultiplier') {
+              // 生命偷取倍率，相乘
+              mergedEffects[effectKey] = (mergedEffects[effectKey] || 1) * (effect[effectKey] || 1)
+            } else {
+              // 其他效果（如piercing, multiStrike等布尔值或数值），直接设置
+              mergedEffects[effectKey] = effect[effectKey]
+            }
+          }
+        }
+        
+        if (hasItemEffect) {
+          updates.activeItemEffects = mergedEffects
+          notes.push('道具效果已应用')
+        }
+      } else {
+        // 处理临时道具效果，合并到 tempItemEffects
+        const tempEffects = [
+          'tempExtraGoldDrop', 'tempExpOrbDrop',
+          'tempLightningChain', 'tempKillHeal', 'tempEnemySlow', 'tempShield'
+        ]
+        
+        let hasTempEffect = false
+        const currentTempEffects = data.tempItemEffects || {}
+        const mergedTempEffects = { ...currentTempEffects }
+        
+        for (const effectKey of tempEffects) {
+          if (effect[effectKey] !== undefined && effect[effectKey] !== null) {
+            hasTempEffect = true
+            // 临时效果处理
+            if (effectKey === 'tempShield') {
+              // 护盾值，累加
+              mergedTempEffects.tempShield = (mergedTempEffects.tempShield || 0) + (effect[effectKey] || 0)
+            } else if (effectKey === 'tempEnemySlow') {
+              // 敌人减速，累加（最多100%）
+              mergedTempEffects.tempEnemySlow = Math.min(1.0, (mergedTempEffects.tempEnemySlow || 0) + (effect[effectKey] || 0))
+            } else {
+              // 其他效果（对象类型），直接设置或合并
+              if (typeof effect[effectKey] === 'object') {
+                // 对象类型效果，合并概率（取较大值）或其他属性
+                if (mergedTempEffects[effectKey]) {
+                  const existing = mergedTempEffects[effectKey]
+                  const newEffect = effect[effectKey]
+                  mergedTempEffects[effectKey] = {
+                    chance: Math.max(existing.chance || 0, newEffect.chance || 0),
+                    radius: Math.max(existing.radius || 0, newEffect.radius || 0),
+                    damage: Math.max(existing.damage || 0, newEffect.damage || 0),
+                    min: Math.max(existing.min || 0, newEffect.min || 0),
+                    max: Math.max(existing.max || 0, newEffect.max || 0)
+                  }
+                } else {
+                  mergedTempEffects[effectKey] = { ...effect[effectKey] }
+                }
+              } else {
+                mergedTempEffects[effectKey] = effect[effectKey]
+              }
+            }
+          }
+        }
+        
+        if (hasTempEffect) {
+          updates.tempItemEffects = mergedTempEffects
+          notes.push('已添加到下一局生效道具')
+        } else {
+          // 如果没有匹配的临时效果，可能是配置错误
+          console.warn('临时道具没有匹配的效果:', effect, offer)
+        }
+      }
+      
+      // 如果没有任何效果被应用，返回默认消息
+      if (notes.length === 0) {
+        console.warn('道具购买后没有应用任何效果:', effect, offer)
+        notes.push('购买成功')
+      }
+      
+      return notes.join('，')
     }
   }
 }

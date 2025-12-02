@@ -21,9 +21,7 @@
         </div>
       </div>
       <div class="buttons">
-        <button @click="retry" class="btn">重新挑战</button>
-        <button @click="nextLevel" class="btn" v-if="isVictory">下一关</button>
-        <button @click="backToMenu" class="btn">返回主菜单</button>
+        <button @click="handleContinue" class="btn">{{ isVictory ? '下一关' : '返回主菜单' }}</button>
       </div>
     </div>
   </div>
@@ -61,17 +59,13 @@ export default {
       }
     }
     
-    const retry = () => {
-      router.push(`/game/${levelId}`)
-    }
-    
-    const nextLevel = () => {
-      // 跳转到关卡选择界面，让玩家选择下一关
-      router.push('/levels')
-    }
-    
-    const backToMenu = () => {
-      router.push('/')
+    const handleContinue = () => {
+      if (isVictory) {
+        // 跳转到关卡选择界面，让玩家选择下一关
+        router.push('/levels')
+      } else {
+        router.push('/')
+      }
     }
     
     return {
@@ -79,9 +73,7 @@ export default {
       levelId,
       rewards,
       unlockedItems,
-      retry,
-      nextLevel,
-      backToMenu
+      handleContinue
     }
   }
 }

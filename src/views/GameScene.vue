@@ -31,43 +31,88 @@
           <div class="attr-grid">
             <div class="attr-item">
               <span class="attr-label">生命值</span>
-              <span class="attr-value">{{ (attributesData.health || 100).toFixed(2) }}</span>
+              <span class="attr-value">{{ formatNumber(attributesData.health || 100) }}</span>
             </div>
             <div class="attr-item">
               <span class="attr-label">攻击力</span>
-              <span class="attr-value">{{ (attributesData.attack || 10).toFixed(2) }}</span>
+              <span class="attr-value">{{ formatNumber(attributesData.attack || 10) }}</span>
             </div>
             <div class="attr-item">
               <span class="attr-label">防御力</span>
-              <span class="attr-value">{{ (attributesData.defense || 5).toFixed(2) }}</span>
+              <span class="attr-value">{{ formatNumber(attributesData.defense || 5) }}</span>
             </div>
             <div class="attr-item">
               <span class="attr-label">速度</span>
-              <span class="attr-value">{{ (attributesData.speed || 200).toFixed(2) }}</span>
+              <span class="attr-value">{{ formatNumber(attributesData.speed || 200) }}</span>
             </div>
             <div class="attr-item">
               <span class="attr-label">暴击率</span>
-              <span class="attr-value">{{ (attributesData.critRate || 5).toFixed(2) }}%</span>
+              <span class="attr-value">{{ formatNumber(attributesData.critRate || 5) }}%</span>
             </div>
             <div class="attr-item">
               <span class="attr-label">暴击伤害</span>
-              <span class="attr-value">{{ (attributesData.critDamage || 150).toFixed(2) }}%</span>
+              <span class="attr-value">{{ formatNumber(attributesData.critDamage || 150) }}%</span>
             </div>
             <div class="attr-item">
               <span class="attr-label">攻速</span>
-              <span class="attr-value">{{ (attributesData.attackSpeed || 100).toFixed(2) }}%</span>
+              <span class="attr-value">{{ formatNumber(attributesData.attackSpeed || 100) }}%</span>
             </div>
             <div class="attr-item">
               <span class="attr-label">生命恢复</span>
-              <span class="attr-value">{{ (attributesData.healthRegen || 0).toFixed(2) }}/s</span>
+              <span class="attr-value">{{ formatNumber(attributesData.healthRegen || 0) }}/s</span>
             </div>
             <div class="attr-item">
               <span class="attr-label">生命偷取</span>
-              <span class="attr-value">{{ (attributesData.lifeSteal || 0).toFixed(2) }}%</span>
+              <span class="attr-value">{{ formatNumber(attributesData.lifeSteal || 0) }}%</span>
             </div>
             <div class="attr-item">
               <span class="attr-label">伤害减免</span>
-              <span class="attr-value">{{ (attributesData.damageReduction || 0).toFixed(2) }}%</span>
+              <span class="attr-value">{{ formatNumber(attributesData.damageReduction || 0) }}%</span>
+            </div>
+          </div>
+        </div>
+        <!-- 永久道具 -->
+        <div v-if="activeItems.length > 0" class="attributes-section">
+          <h3>🎁 道具</h3>
+          <div class="items-grid">
+            <div 
+              v-for="item in activeItems" 
+              :key="item.id"
+              class="item-card"
+            >
+              <div class="item-header">
+                <span class="item-icon">{{ item.icon }}</span>
+                <span class="item-name">{{ item.name }}</span>
+              </div>
+              <div class="item-description">{{ item.description }}</div>
+              <div v-if="item.details && item.details.length > 0" class="item-details">
+                <div v-for="(detail, index) in item.details" :key="index" class="item-detail">
+                  {{ detail }}
+                </div>
+              </div>
+            </div>
+          </div>
+        </div>
+
+        <!-- 仅在本局生效的道具 -->
+        <div v-if="tempActiveItems.length > 0" class="attributes-section">
+          <h3>🧪 仅在本局生效的道具</h3>
+          <div class="items-grid">
+            <div 
+              v-for="item in tempActiveItems" 
+              :key="item.id"
+              class="item-card"
+            >
+              <div class="item-header">
+                <span class="item-icon">{{ item.icon }}</span>
+                <span class="item-name">{{ item.name }}</span>
+              </div>
+              <div class="item-description">{{ item.description }}</div>
+              <div v-if="item.details && item.details.length > 0" class="item-details">
+                <div v-for="(detail, index) in item.details" :key="index" class="item-detail">
+                  {{ detail }}
+                </div>
+              </div>
             </div>
           </div>
         </div>
@@ -81,7 +126,7 @@ import { onMounted, onUnmounted, ref, computed } from 'vue'
 import { useRoute, useRouter } from 'vue-router'
 import Phaser from 'phaser'
 import { GameScene as PhaserGameScene } from '../game/scenes/GameScene'
-import { GAME_CONFIG } from '../config/gameConfig'
+import { GAME_CONFIG, SHOP_ITEMS } from '../config/gameConfig'
 import { Storage } from '../utils/storage'
 
 export default {
@@ -91,6 +136,7 @@ export default {
     const router = useRouter()
     let game = null
     let gameEndHandler = null
+    let restartLevelHandler = null
     let openAttributesHandler = null
     let resizeHandler = null
     let isNavigating = false // 移到外部，防止重复导航
@@ -215,15 +261,76 @@ export default {
           container.innerHTML = ''
         }
         
-        // 使用 nextTick 确保在下一个事件循环中执行路由跳转
+        // 跳转到GameOver页面显示结果
         setTimeout(() => {
-          router.push('/levels').catch(err => {
+          const queryParams = {
+            victory: victory ? 'true' : 'false',
+            levelId: levelId.toString(),
+            gold: gold.toString(),
+            exp: exp.toString()
+          }
+          if (unlockedItems && unlockedItems.length > 0) {
+            queryParams.unlocked = JSON.stringify(unlockedItems)
+          }
+          router.push({
+            path: '/gameover',
+            query: queryParams
+          }).catch(err => {
             console.error('路由跳转失败:', err)
             isNavigating = false
           })
         }, 50)
       }
       window.addEventListener('gameEnd', gameEndHandler)
+      
+      // 监听重新挑战事件
+      restartLevelHandler = (event) => {
+        if (isNavigating) {
+          console.log('已经在导航中，忽略重复事件')
+          return
+        }
+        isNavigating = true
+        
+        const { levelId } = event.detail
+        console.log('收到restartLevel事件，准备重新开始关卡', { levelId })
+        
+        // 立即销毁游戏，防止继续运行
+        if (game) {
+          try {
+            // 停止所有场景
+            if (game.scene && game.scene.getScene('GameScene')) {
+              const scene = game.scene.getScene('GameScene')
+              if (scene.physics) scene.physics.pause()
+              if (scene.sys) scene.sys.pause()
+              game.scene.stop('GameScene')
+            }
+            // 销毁游戏实例
+            game.destroy(true)
+            game = null
+            console.log('游戏实例已销毁')
+          } catch (e) {
+            console.error('销毁游戏时出错:', e)
+          }
+        }
+        
+        // 移除事件监听器，防止重复触发
+        window.removeEventListener('restartLevel', restartLevelHandler)
+        
+        // 清空游戏容器
+        const container = document.getElementById('game-container')
+        if (container) {
+          container.innerHTML = ''
+        }
+        
+        // 重新开始关卡
+        setTimeout(() => {
+          router.push(`/game/${levelId}`).catch(err => {
+            console.error('路由跳转失败:', err)
+            isNavigating = false
+          })
+        }, 50)
+      }
+      window.addEventListener('restartLevel', restartLevelHandler)
       
       // 监听打开属性页面事件
       openAttributesHandler = () => {
@@ -245,6 +352,9 @@ export default {
       }
       if (gameEndHandler) {
         window.removeEventListener('gameEnd', gameEndHandler)
+      }
+      if (restartLevelHandler) {
+        window.removeEventListener('restartLevel', restartLevelHandler)
       }
       if (openAttributesHandler) {
         window.removeEventListener('openAttributes', openAttributesHandler)
@@ -268,10 +378,255 @@ export default {
       showAttributes.value = false
     })
 
+    const formatNumber = (value) => {
+      if (value === null || value === undefined) return '0'
+      const num = Number(value)
+      if (isNaN(num)) return '0'
+      // 如果是整数，直接返回整数形式
+      if (num % 1 === 0) return num.toString()
+      // 否则最多保留两位小数
+      return num.toFixed(2).replace(/\.?0+$/, '')
+    }
+
+    const activeItems = computed(() => {
+      if (!attributesData.value || !attributesData.value.activeItemEffects) {
+        return []
+      }
+      
+      const effects = attributesData.value.activeItemEffects
+      const items = []
+      
+      // 根据效果匹配道具
+      if (effects.shield && effects.shield > 0) {
+        items.push({
+          id: 'shieldGenerator',
+          name: '护盾发生器',
+          icon: '🛡️',
+          description: `进入关卡时获得可吸收${effects.shield}点伤害的护盾`,
+          details: [`护盾值: ${effects.shield}`]
+        })
+      }
+      
+      if (effects.expBonus && effects.expBonus > 0) {
+        items.push({
+          id: 'expAmplifier',
+          name: '经验增幅器',
+          icon: '⭐',
+          description: `获得的经验值+${(effects.expBonus * 100).toFixed(0)}%`,
+          details: [`经验加成: +${(effects.expBonus * 100).toFixed(0)}%`]
+        })
+      }
+      
+      if (effects.goldBonus && effects.goldBonus > 0) {
+        items.push({
+          id: 'luckCharm',
+          name: '幸运符',
+          icon: '🍀',
+          description: `金币和经验掉落+${(effects.goldBonus * 100).toFixed(0)}%`,
+          details: [`金币加成: +${(effects.goldBonus * 100).toFixed(0)}%`, `经验加成: +${(effects.goldBonus * 100).toFixed(0)}%`]
+        })
+      }
+      
+      if (effects.piercing) {
+        items.push({
+          id: 'piercingShot',
+          name: '穿透弹',
+          icon: '➡️',
+          description: '远程武器攻击可以穿透敌人，对一条直线上的所有敌人造成伤害（仅对远程武器生效）',
+          details: ['仅对远程武器生效', '攻击可穿透敌人', '对直线上的敌人造成伤害']
+        })
+      }
+      
+      if (effects.multiStrike && effects.multiStrike > 0) {
+        items.push({
+          id: 'multiStrike',
+          name: '多重攻击',
+          icon: '⚡',
+          description: `每次攻击有${(effects.multiStrike * 100).toFixed(0)}%概率触发额外一次攻击`,
+          details: [`触发概率: ${(effects.multiStrike * 100).toFixed(0)}%`]
+        })
+      }
+      
+      if (effects.freeze) {
+        items.push({
+          id: 'freezeBullet',
+          name: '冰冻弹',
+          icon: '❄️',
+          description: `攻击有${(effects.freeze.chance * 100).toFixed(0)}%概率冰冻敌人${(effects.freeze.duration / 1000).toFixed(0)}秒`,
+          details: [`冰冻概率: ${(effects.freeze.chance * 100).toFixed(0)}%`, `持续时间: ${(effects.freeze.duration / 1000).toFixed(0)}秒`]
+        })
+      }
+      
+      if (effects.enemySlow && effects.enemySlow > 0) {
+        items.push({
+          id: 'slowField',
+          name: '减速力场',
+          icon: '🐌',
+          description: `所有敌人移动速度-${(effects.enemySlow * 100).toFixed(0)}%`,
+          details: [`减速效果: -${(effects.enemySlow * 100).toFixed(0)}%`]
+        })
+      }
+      
+      if (effects.reflectDamage && effects.reflectDamage > 0) {
+        items.push({
+          id: 'damageReflect',
+          name: '伤害反弹',
+          icon: '↩️',
+          description: `受到伤害时，反弹${(effects.reflectDamage * 100).toFixed(0)}%伤害给攻击者`,
+          details: [`反弹比例: ${(effects.reflectDamage * 100).toFixed(0)}%`]
+        })
+      }
+      
+      if (effects.explosionOnKill) {
+        items.push({
+          id: 'explosionOnKill',
+          name: '范围爆炸',
+          icon: '💥',
+          description: `击败敌人时有${(effects.explosionOnKill.chance * 100).toFixed(0)}%概率产生范围爆炸`,
+          details: [`触发概率: ${(effects.explosionOnKill.chance * 100).toFixed(0)}%`, `爆炸范围: ${effects.explosionOnKill.radius || 100}px`]
+        })
+      }
+      
+      if (effects.lifeStealMultiplier && effects.lifeStealMultiplier > 1) {
+        items.push({
+          id: 'lifeStealBoost',
+          name: '生命窃取增强',
+          icon: '🩸',
+          description: `生命偷取效果×${effects.lifeStealMultiplier.toFixed(1)}`,
+          details: [`倍率: ×${effects.lifeStealMultiplier.toFixed(1)}`]
+        })
+      }
+      
+      if (effects.invincibility && effects.invincibility > 0) {
+        items.push({
+          id: 'invincibilityPotion',
+          name: '无敌药水',
+          icon: '✨',
+          description: `进入关卡后前${(effects.invincibility / 1000).toFixed(0)}秒无敌`,
+          details: [`无敌时间: ${(effects.invincibility / 1000).toFixed(0)}秒`]
+        })
+      }
+      
+      if (effects.critChain) {
+        items.push({
+          id: 'critChain',
+          name: '暴击连锁',
+          icon: '🔗',
+          description: `暴击时有${(effects.critChain.chance * 100).toFixed(0)}%概率触发连锁暴击`,
+          details: [`触发概率: ${(effects.critChain.chance * 100).toFixed(0)}%`, `连锁范围: ${effects.critChain.radius || 120}px`]
+        })
+      }
+      
+      if (effects.doubleDamage && effects.doubleDamage > 0) {
+        items.push({
+          id: 'doubleDamage',
+          name: '双倍伤害',
+          icon: '⚔️',
+          description: `前${effects.doubleDamage}次攻击造成双倍伤害`,
+          details: [`剩余次数: ${effects.doubleDamage}`]
+        })
+      }
+      
+      if (effects.rangeMultiplier && effects.rangeMultiplier > 1) {
+        items.push({
+          id: 'rangeBoost',
+          name: '范围攻击',
+          icon: '📏',
+          description: `攻击范围扩大${((effects.rangeMultiplier - 1) * 100).toFixed(0)}%`,
+          details: [`范围加成: +${((effects.rangeMultiplier - 1) * 100).toFixed(0)}%`]
+        })
+      }
+      
+      return items
+    })
+
+    const tempActiveItems = computed(() => {
+      if (!attributesData.value) {
+        return []
+      }
+      
+      // 检查 tempItemEffects 是否存在且不为空
+      const tempEffects = attributesData.value.tempItemEffects
+      
+      // 如果 tempItemEffects 不存在、为 null 或为空对象，返回空数组
+      if (!tempEffects || tempEffects === null || (typeof tempEffects === 'object' && Object.keys(tempEffects).length === 0)) {
+        return []
+      }
+      
+      const effects = tempEffects
+      const items = []
+      
+      // 根据临时效果匹配道具
+      if (effects.tempExtraGoldDrop) {
+        items.push({
+          id: 'extraGoldDrop',
+          name: '金币掉落',
+          icon: '💰',
+          description: `击败敌人时有${(effects.tempExtraGoldDrop.chance * 100).toFixed(0)}%概率额外掉落${effects.tempExtraGoldDrop.min || 5}-${effects.tempExtraGoldDrop.max || 15}金币`,
+          details: [`触发概率: ${(effects.tempExtraGoldDrop.chance * 100).toFixed(0)}%`, `金币范围: ${effects.tempExtraGoldDrop.min || 5}-${effects.tempExtraGoldDrop.max || 15}`]
+        })
+      }
+      
+      if (effects.tempExpOrbDrop) {
+        items.push({
+          id: 'expOrbDrop',
+          name: '经验球',
+          icon: '💎',
+          description: `击败敌人时有${(effects.tempExpOrbDrop.chance * 100).toFixed(0)}%概率掉落经验球，拾取获得${effects.tempExpOrbDrop.min || 10}-${effects.tempExpOrbDrop.max || 20}经验`,
+          details: [`触发概率: ${(effects.tempExpOrbDrop.chance * 100).toFixed(0)}%`, `经验范围: ${effects.tempExpOrbDrop.min || 10}-${effects.tempExpOrbDrop.max || 20}`]
+        })
+      }
+      
+      if (effects.tempLightningChain) {
+        items.push({
+          id: 'lightningChain',
+          name: '闪电链',
+          icon: '⚡',
+          description: `攻击有${(effects.tempLightningChain.chance * 100).toFixed(0)}%概率触发闪电链，对附近敌人造成伤害`,
+          details: [`触发概率: ${(effects.tempLightningChain.chance * 100).toFixed(0)}%`, `连锁范围: ${effects.tempLightningChain.radius || 150}px`]
+        })
+      }
+      
+      if (effects.tempKillHeal) {
+        items.push({
+          id: 'killHeal',
+          name: '击杀回血',
+          icon: '💚',
+          description: `击败敌人时有${(effects.tempKillHeal.chance * 100).toFixed(0)}%概率恢复${effects.tempKillHeal.min || 5}-${effects.tempKillHeal.max || 15}点生命值`,
+          details: [`触发概率: ${(effects.tempKillHeal.chance * 100).toFixed(0)}%`, `回血范围: ${effects.tempKillHeal.min || 5}-${effects.tempKillHeal.max || 15}`]
+        })
+      }
+      
+      if (effects.tempEnemySlow && effects.tempEnemySlow > 0) {
+        items.push({
+          id: 'tempEnemySlow',
+          name: '减速力场（临时）',
+          icon: '🐌',
+          description: `所有敌人移动速度-${(effects.tempEnemySlow * 100).toFixed(0)}%`,
+          details: [`减速效果: -${(effects.tempEnemySlow * 100).toFixed(0)}%`]
+        })
+      }
+      
+      if (effects.tempShield && effects.tempShield > 0) {
+        items.push({
+          id: 'tempShield',
+          name: '伤害护盾',
+          icon: '🛡️',
+          description: `进入关卡时获得可吸收${effects.tempShield}点伤害的护盾`,
+          details: [`护盾值: ${effects.tempShield}`]
+        })
+      }
+      
+      return items
+    })
+
     return {
       showAttributes,
       attributesData,
-      closeAttributes
+      closeAttributes,
+      formatNumber,
+      activeItems,
+      tempActiveItems
     }
   }
 }
@@ -387,6 +742,74 @@ export default {
   font-size: 1.1rem;
   color: #fff;
   font-weight: bold;
+}
+
+.items-grid {
+  display: grid;
+  grid-template-columns: repeat(auto-fill, minmax(250px, 1fr));
+  gap: 1rem;
+}
+
+.item-card {
+  background: rgba(255, 255, 255, 0.05);
+  border: 1px solid rgba(255, 215, 0, 0.3);
+  border-radius: 10px;
+  padding: 1rem;
+  transition: all 0.3s;
+}
+
+.item-card:hover {
+  background: rgba(255, 255, 255, 0.08);
+  border-color: rgba(255, 215, 0, 0.6);
+  transform: translateY(-2px);
+  box-shadow: 0 4px 12px rgba(255, 215, 0, 0.2);
+}
+
+.item-header {
+  display: flex;
+  align-items: center;
+  gap: 0.5rem;
+  margin-bottom: 0.5rem;
+}
+
+.item-icon {
+  font-size: 1.5rem;
+}
+
+.item-name {
+  color: #ffd700;
+  font-size: 1rem;
+  font-weight: bold;
+}
+
+.item-description {
+  color: #ddd;
+  font-size: 0.85rem;
+  line-height: 1.4;
+  margin-bottom: 0.5rem;
+}
+
+.item-details {
+  display: flex;
+  flex-direction: column;
+  gap: 0.3rem;
+  margin-top: 0.5rem;
+  padding-top: 0.5rem;
+  border-top: 1px solid rgba(255, 215, 0, 0.2);
+}
+
+.item-detail {
+  color: #aaa;
+  font-size: 0.75rem;
+  padding-left: 0.5rem;
+  position: relative;
+}
+
+.item-detail::before {
+  content: '•';
+  color: #ffd700;
+  position: absolute;
+  left: 0;
 }
 </style>
 

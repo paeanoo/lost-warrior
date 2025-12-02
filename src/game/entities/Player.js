@@ -415,7 +415,7 @@ export class Player extends Phaser.Physics.Arcade.Sprite {
     // 攻击动画完成后重置
     this.scene.time.delayedCall(300, () => {
       this.isAttacking = false
-      if (this.body.touching.down) {
+      if (this.body && this.body.touching && this.body.touching.down) {
         this.play('playerIdle', true)
       }
       this.updateWeaponPosition()
@@ -450,11 +450,15 @@ export class Player extends Phaser.Physics.Arcade.Sprite {
         return
       }
       
-      // 如果处于 suspended 状态，尝试恢复
+      // 如果处于 suspended 状态，尝试恢复（确保不是 closed 状态）
       if (audioContext.state === 'suspended') {
-        audioContext.resume().catch(() => {
-          return // 恢复失败，直接返回
+        audioContext.resume().catch((error) => {
+          // 如果恢复失败（可能是 closed 状态），静默处理
+          return
         })
+      } else if (audioContext.state === 'closed') {
+        // 如果已经关闭，无法使用
+        return
       }
       
       const oscillator = audioContext.createOscillator()
@@ -520,12 +524,15 @@ export class Player extends Phaser.Physics.Arcade.Sprite {
       actualDamage = Math.max(1, Math.floor(actualDamage * (1 - Math.min(90, this.damageReduction) / 100)))
     }
     
-    // 伤害反弹
-    if (this.scene?.activeItemEffects?.reflectDamage && attacker) {
-      const reflectAmount = Math.floor(actualDamage * this.scene.activeItemEffects.reflectDamage)
-      if (reflectAmount > 0 && attacker.takeDamage) {
-        attacker.takeDamage(reflectAmount)
-        this.scene.showFloatingText(attacker.x, attacker.y - 30, `反弹 ${reflectAmount}`, 0xffaa00)
+    // 伤害反弹（确保attacker不是玩家自己，防止敌人反弹伤害给自己）
+    if (this.scene?.activeItemEffects?.reflectDamage && attacker && attacker !== this) {
+      // 确保attacker是敌人类型（有takeDamage方法但不是玩家）
+      if (attacker.takeDamage && !attacker.isPlayer) {
+        const reflectAmount = Math.floor(actualDamage * this.scene.activeItemEffects.reflectDamage)
+        if (reflectAmount > 0) {
+          attacker.takeDamage(reflectAmount)
+          this.scene.showFloatingText(attacker.x, attacker.y - 30, `反弹 ${reflectAmount}`, 0xffaa00)
+        }
       }
     }
     
@@ -549,15 +556,6 @@ export class Player extends Phaser.Physics.Arcade.Sprite {
     
     // 检查是否死亡
     if (this.health <= 0) {
-      // 检查复活护符
-      if (this.scene?.activeItemEffects?.revival && !this._revivalUsed) {
-        this._revivalUsed = true
-        this.health = Math.floor(this.maxHealth * 0.5)
-        this.scene.showFloatingText(this.x, this.y - 50, '复活!', 0x00ff00)
-        // 创建复活特效
-        this.scene.createRevivalEffect(this.x, this.y)
-        return actualDamage
-      }
       this.die()
     }
     

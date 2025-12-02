@@ -545,110 +545,168 @@ export const ENEMY_COMPOSITIONS = {
 
 // 商店商品配置
 export const SHOP_ITEMS = {
-  revivalTalisman: {
-    id: 'revivalTalisman',
-    name: '复活护符',
-    description: '本局死亡后自动复活一次，恢复50%生命值',
-    cost: 300,
-    effect: { revival: true }
-  },
+  // ========== 永久生效道具（价格较高） ==========
   shieldGenerator: {
     id: 'shieldGenerator',
     name: '护盾发生器',
-    description: '本局进入关卡时获得可吸收50点伤害的护盾',
-    cost: 180,
+    description: '进入关卡时获得可吸收50点伤害的护盾',
+    cost: 360,
+    permanent: true,
     effect: { shield: 50 }
   },
   expAmplifier: {
     id: 'expAmplifier',
     name: '经验增幅器',
-    description: '本局获得的经验值+30%',
-    cost: 150,
+    description: '获得的经验值+30%',
+    cost: 300,
+    permanent: true,
     effect: { expBonus: 0.30 }
   },
   piercingShot: {
     id: 'piercingShot',
     name: '穿透弹',
-    description: '本局攻击可以穿透敌人，对一条直线上的所有敌人造成伤害',
-    cost: 200,
+    description: '远程武器攻击可以穿透敌人，对一条直线上的所有敌人造成伤害（仅对远程武器生效）',
+    cost: 400,
+    permanent: true,
     effect: { piercing: true }
   },
   multiStrike: {
     id: 'multiStrike',
     name: '多重攻击',
-    description: '本局每次攻击有30%概率触发额外一次攻击',
-    cost: 220,
+    description: '每次攻击有30%概率触发额外一次攻击',
+    cost: 440,
+    permanent: true,
     effect: { multiStrike: 0.30 }
   },
   freezeBullet: {
     id: 'freezeBullet',
     name: '冰冻弹',
-    description: '本局攻击有20%概率冰冻敌人2秒',
-    cost: 170,
+    description: '攻击有20%概率冰冻敌人2秒',
+    cost: 340,
+    permanent: true,
     effect: { freeze: { chance: 0.20, duration: 2000 } }
   },
   slowField: {
     id: 'slowField',
     name: '减速力场',
-    description: '本局所有敌人移动速度-30%',
-    cost: 160,
+    description: '所有敌人移动速度-30%',
+    cost: 320,
+    permanent: true,
     effect: { enemySlow: 0.30 }
   },
   damageReflect: {
     id: 'damageReflect',
     name: '伤害反弹',
-    description: '本局受到伤害时，反弹20%伤害给攻击者',
-    cost: 190,
+    description: '受到伤害时，反弹20%伤害给攻击者',
+    cost: 380,
+    permanent: true,
     effect: { reflectDamage: 0.20 }
   },
   explosionOnKill: {
     id: 'explosionOnKill',
     name: '范围爆炸',
-    description: '本局击败敌人时有30%概率产生范围爆炸，对周围敌人造成伤害',
-    cost: 210,
+    description: '击败敌人时有30%概率产生范围爆炸，对周围敌人造成伤害',
+    cost: 420,
+    permanent: true,
     effect: { explosionOnKill: { chance: 0.30, radius: 100, damage: 0.5 } }
   },
   lifeStealBoost: {
     id: 'lifeStealBoost',
     name: '生命窃取增强',
-    description: '本局生命偷取效果翻倍',
-    cost: 140,
+    description: '生命偷取效果翻倍',
+    cost: 280,
+    permanent: true,
     effect: { lifeStealMultiplier: 2.0 }
   },
   luckCharm: {
     id: 'luckCharm',
     name: '幸运符',
-    description: '本局金币和经验掉落+25%',
-    cost: 130,
+    description: '金币和经验掉落+25%',
+    cost: 260,
+    permanent: true,
     effect: { goldBonus: 0.25, expBonus: 0.25 }
   },
   invincibilityPotion: {
     id: 'invincibilityPotion',
     name: '无敌药水',
-    description: '本局进入关卡后前10秒无敌',
-    cost: 160,
+    description: '进入关卡后前10秒无敌',
+    cost: 320,
+    permanent: true,
     effect: { invincibility: 10000 }
   },
   critChain: {
     id: 'critChain',
     name: '暴击连锁',
-    description: '本局暴击时有50%概率触发连锁暴击，对附近敌人造成伤害',
-    cost: 200,
+    description: '暴击时有50%概率触发连锁暴击，对附近敌人造成伤害',
+    cost: 400,
+    permanent: true,
     effect: { critChain: { chance: 0.50, radius: 120, damage: 0.6 } }
   },
   doubleDamage: {
     id: 'doubleDamage',
     name: '双倍伤害',
-    description: '本局前5次攻击造成双倍伤害',
-    cost: 170,
+    description: '前5次攻击造成双倍伤害',
+    cost: 340,
+    permanent: true,
     effect: { doubleDamage: 5 }
   },
   rangeBoost: {
     id: 'rangeBoost',
     name: '范围攻击',
-    description: '本局攻击范围扩大50%',
-    cost: 180,
+    description: '攻击范围扩大50%',
+    cost: 360,
+    permanent: true,
     effect: { rangeMultiplier: 1.5 }
+  },
+  
+  // ========== 只在下一局生效道具（特殊效果，价格较低） ==========
+  extraGoldDrop: {
+    id: 'extraGoldDrop',
+    name: '金币掉落',
+    description: '下一局击败敌人时有25%概率额外掉落5-15金币',
+    cost: 70,
+    permanent: false,
+    effect: { tempExtraGoldDrop: { chance: 0.25, min: 5, max: 15 } }
+  },
+  expOrbDrop: {
+    id: 'expOrbDrop',
+    name: '经验球',
+    description: '下一局击败敌人时有20%概率掉落经验球，拾取获得10-20经验',
+    cost: 60,
+    permanent: false,
+    effect: { tempExpOrbDrop: { chance: 0.20, min: 10, max: 20 } }
+  },
+  lightningChain: {
+    id: 'lightningChain',
+    name: '闪电链',
+    description: '下一局攻击有15%概率触发闪电链，对附近敌人造成伤害',
+    cost: 90,
+    permanent: false,
+    effect: { tempLightningChain: { chance: 0.15, radius: 150, damage: 0.4 } }
+  },
+  killHeal: {
+    id: 'killHeal',
+    name: '击杀回血',
+    description: '下一局击败敌人时有30%概率恢复5-15点生命值',
+    cost: 85,
+    permanent: false,
+    effect: { tempKillHeal: { chance: 0.30, min: 5, max: 15 } }
+  },
+  enemySlowTemp: {
+    id: 'enemySlowTemp',
+    name: '减速力场（临时）',
+    description: '下一局所有敌人移动速度-25%',
+    cost: 75,
+    permanent: false,
+    effect: { tempEnemySlow: 0.25 }
+  },
+  damageShield: {
+    id: 'damageShield',
+    name: '伤害护盾',
+    description: '下一局进入关卡时获得可吸收40点伤害的护盾',
+    cost: 95,
+    permanent: false,
+    effect: { tempShield: 40 }
   }
 }
 

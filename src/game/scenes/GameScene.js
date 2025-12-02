@@ -62,12 +62,15 @@ export class GameScene extends Phaser.Scene {
     this.pendingDropTap = false
     this.nextLevelButton = null
     this.runState = null
+    this.saveNotificationText = null // 存档提示文本
     this.weaponInstance = null
     this.overlayLock = false
     this.activeOverlay = null
     this.areaSystem = null
     this.runeSystem = null
     this.currentGold = 0
+    this.enemySpawnData = null
+    this.enemySpawnData = [] // 敌人生成数据（用于复活时复用）
     // 存档点相关
     this.checkpoints = [] // 存档点数组
     this.lastActiveCheckpoint = null // 最后激活的存档点
@@ -77,7 +80,6 @@ export class GameScene extends Phaser.Scene {
     this.shopOpen = false
     // 本局道具效果
     this.activeItemEffects = {
-      revival: false,
       shield: 0,
       expBonus: 0,
       goldBonus: 0,
@@ -97,6 +99,24 @@ export class GameScene extends Phaser.Scene {
     this.shieldSprite = null // 护盾特效
     this.invincibilityTimer = 0 // 无敌计时器
     this.doubleDamageCount = 0 // 双倍伤害剩余次数
+  }
+
+  rebindInput() {
+    this.cursors = this.input.keyboard.createCursorKeys()
+    this.spaceKey = this.input.keyboard.addKey(Phaser.Input.Keyboard.KeyCodes.SPACE)
+    this.attackKey = this.input.keyboard.addKey(Phaser.Input.Keyboard.KeyCodes.J)
+    this.interactKey = this.input.keyboard.addKey(Phaser.Input.Keyboard.KeyCodes.F)
+    this.wasd = {
+      left: this.input.keyboard.addKey(Phaser.Input.Keyboard.KeyCodes.A),
+      right: this.input.keyboard.addKey(Phaser.Input.Keyboard.KeyCodes.D),
+      up: this.input.keyboard.addKey(Phaser.Input.Keyboard.KeyCodes.W),
+      down: this.input.keyboard.addKey(Phaser.Input.Keyboard.KeyCodes.S)
+    }
+    this.dropKey = this.wasd.down
+    this.pauseKey = this.input.keyboard.addKey(Phaser.Input.Keyboard.KeyCodes.ESC)
+    this.altInteractKey = this.input.keyboard.addKey(Phaser.Input.Keyboard.KeyCodes.R)
+    this.secondaryInteractKey = this.input.keyboard.addKey(Phaser.Input.Keyboard.KeyCodes.E)
+    this.attributesKey = this.input.keyboard.addKey(Phaser.Input.Keyboard.KeyCodes.T)
   }
 
   init(data) {
@@ -194,7 +214,18 @@ export class GameScene extends Phaser.Scene {
     this.createLevelLayout()
     this.createTutorialHints()
 
+    // 初始化sessionRewards，确保击败敌人数量为0（不从playerData读取）
     this.sessionRewards = { gold: 0, exp: 0, enemies: 0, unlockedItems: [] }
+    // 确保playerData中的enemiesDefeated也被重置为0（如果存在）
+    if (this.playerData && this.playerData.enemiesDefeated !== undefined) {
+      this.playerData.enemiesDefeated = 0
+    }
+    
+    // 清除临时道具效果（确保每次进入新关卡时都是空的）
+    if (this.playerData) {
+      this.playerData.tempItemEffects = {}
+      console.log('已清除临时道具效果（新关卡）')
+    }
 
     // 创建玩家
     this.player = new Player(this, 100, 600, this.playerData)
@@ -211,8 +242,8 @@ export class GameScene extends Phaser.Scene {
     this.playerPlatformCollider = this.physics.add.collider(this.player, this.platforms)
     this.physics.add.collider(this.player, this.movingPlatforms, this.handleMovingPlatformCollision, null, this)
 
-    // 创建敌人
-    this.createEnemies()
+    // 敌人已在createWeapon中创建，这里不再重复创建
+    // this.createEnemies()
     
     // 创建道具
     // 不再创建地图上的掉落品
@@ -255,6 +286,14 @@ export class GameScene extends Phaser.Scene {
       const baseDamage = defaultWeapon.damage || 10
       weaponConfig.damage = baseDamage + (weaponLevel - 1) * 2
       weaponConfig.baseDamage = baseDamage
+      // 先创建敌人，再应用道具效果，防止开局伤害
+      this.createEnemies()
+      
+      // 确保击败敌人数量为0
+      if (this.sessionRewards) {
+        this.sessionRewards.enemies = 0
+      }
+      
       this.applyItemEffects()
       this.weapon = new Weapon(this, this.player, weaponConfig)
       return
@@ -276,30 +315,20 @@ export class GameScene extends Phaser.Scene {
     weaponConfig.baseDamage = baseDamage // 保存基础伤害
     console.log(`创建武器: ${currentWeaponId}, 等级: ${weaponLevel}, 基础伤害: ${baseDamage}, 升级后伤害: ${weaponConfig.damage}, 基础范围: ${baseRange}, 升级后范围: ${weaponConfig.range}`)
     
+    // 先创建敌人，再应用道具效果，防止开局伤害
+    this.createEnemies()
+    
+    // 确保击败敌人数量为0
+    if (this.sessionRewards) {
+      this.sessionRewards.enemies = 0
+    }
+    
     // 应用道具效果
     this.applyItemEffects()
     this.weapon = new Weapon(this, this.player, weaponConfig)
 
     // 输入控制 - 确保键盘输入可用
-    this.cursors = this.input.keyboard.createCursorKeys()
-    this.spaceKey = this.input.keyboard.addKey(Phaser.Input.Keyboard.KeyCodes.SPACE)
-    this.attackKey = this.input.keyboard.addKey(Phaser.Input.Keyboard.KeyCodes.J)
-    this.interactKey = this.input.keyboard.addKey(Phaser.Input.Keyboard.KeyCodes.F) // 存档点交互键
-    
-    // 添加WASD控制作为备选
-    this.wasd = {
-      left: this.input.keyboard.addKey(Phaser.Input.Keyboard.KeyCodes.A),
-      right: this.input.keyboard.addKey(Phaser.Input.Keyboard.KeyCodes.D),
-      up: this.input.keyboard.addKey(Phaser.Input.Keyboard.KeyCodes.W),
-      down: this.input.keyboard.addKey(Phaser.Input.Keyboard.KeyCodes.S)
-    }
-    this.dropKey = this.wasd.down
-    
-    // 暂停键（ESC）
-    this.pauseKey = this.input.keyboard.addKey(Phaser.Input.Keyboard.KeyCodes.ESC)
-    this.altInteractKey = this.input.keyboard.addKey(Phaser.Input.Keyboard.KeyCodes.R)
-    // 属性页面键（T）
-    this.attributesKey = this.input.keyboard.addKey(Phaser.Input.Keyboard.KeyCodes.T)
+    this.rebindInput()
     
     // 设置已在前面加载
 
@@ -474,22 +503,22 @@ export class GameScene extends Phaser.Scene {
     const AudioContextClass = window.AudioContext || window.webkitAudioContext
     if (!AudioContextClass) return
     try {
-      if (this.sound && this.sound.context) {
-        this.soundscapeCtx = this.sound.context
-      } else if (!this.soundscapeCtx) {
+      if (!this.soundscapeCtx || this.soundscapeCtx.state === 'closed') {
         this.soundscapeCtx = new AudioContextClass()
       }
-      if (!this.soundscapeCtx) return
-      // 检查 AudioContext 状态，只有在 suspended 时才恢复，不能恢复已关闭的
-      if (this.soundscapeCtx.state === 'closed') {
-        // 如果已关闭，重新创建
-        this.soundscapeCtx = new AudioContextClass()
+      if (!this.soundscapeCtx || this.soundscapeCtx.state === 'closed') {
+        return
       }
-      // 如果处于 suspended 状态，尝试恢复
+      // 如果处于 suspended 状态，尝试恢复（确保不是 closed 状态）
       if (this.soundscapeCtx.state === 'suspended') {
-        this.soundscapeCtx.resume().catch(error => {
-          console.warn('无法恢复AudioContext:', error)
+        this.soundscapeCtx.resume().catch((error) => {
+          // 如果恢复失败（可能是 closed 状态），静默处理
+          console.warn('无法恢复 AudioContext:', error)
+          return
         })
+      } else if (this.soundscapeCtx.state === 'closed') {
+        // 如果已经关闭，无法使用
+        return
       }
       if (this.soundscapeOscillators.length > 0) {
         this.updateSoundscapeVolume()
@@ -535,11 +564,31 @@ export class GameScene extends Phaser.Scene {
       } catch (e) {}
       this.soundscapeGain = null
     }
-    if (this.soundscapeCtx && (!this.sound || this.sound.context !== this.soundscapeCtx)) {
+    if (this.soundscapeCtx) {
       try {
-        this.soundscapeCtx.close()
-      } catch (e) {}
+        // 只有在不是 closed 状态时才尝试关闭
+        if (this.soundscapeCtx.state !== 'closed') {
+          this.soundscapeCtx.close().catch(() => {
+            // 关闭失败，静默处理
+          })
+        }
+      } catch (e) {
+        // ignore
+      }
       this.soundscapeCtx = null
+    }
+    
+    // 清理 Phaser 的音频上下文（如果存在）
+    if (this.sound && this.sound.context) {
+      try {
+        const phaserContext = this.sound.context
+        // 如果 Phaser 的 AudioContext 已关闭，不要尝试操作它
+        if (phaserContext && phaserContext.state === 'closed') {
+          // 已关闭，不需要操作
+        }
+      } catch (e) {
+        // ignore
+      }
     }
   }
   
@@ -1158,13 +1207,38 @@ export class GameScene extends Phaser.Scene {
       return platforms
     }
     
+    // 带大间隙的地面平台，允许指定每段之间的空隙宽度
+    const createGroundWithGaps = (rangeStart, rangeEnd, segments) => {
+      const padding = 60
+      const availableWidth = Math.max(0, (rangeEnd - rangeStart) - padding * 2)
+      const totalLength = segments.reduce((sum, segment) => {
+        const width = platformBaseWidth * (segment.scale || 3)
+        const gap = Math.max(0, segment.gap || 0)
+        return sum + width + gap
+      }, 0)
+      const startOffset = totalLength < availableWidth ? (availableWidth - totalLength) / 2 : 0
+      let currentX = rangeStart + padding + startOffset
+      const platforms = []
+      segments.forEach(segment => {
+        const scale = segment.scale || 3
+        const width = platformBaseWidth * scale
+        platforms.push({ x: currentX + width / 2, scale })
+        currentX += width + Math.max(0, segment.gap || 0)
+      })
+      return platforms
+    }
+    
     // 第三关特色：大平台连续结构，阶梯式平台，少量移动平台
     return [
       {
         range: [0, screenWidth],
         variant: 0,
-        // 第一部分：连续的大平台地面，形成宽阔的战斗区域
-        ground: createConnectedGround(50, screenWidth - 50, [3.5, 3.5, 3.0, 3.0, 2.8]),
+        // 第一部分：连续的大平台地面，形成宽阔的战斗区域，并加入两处大间隙
+        ground: createGroundWithGaps(0, screenWidth, [
+          { scale: 3.0, gap: 170 },
+          { scale: 2.7, gap: 150 },
+          { scale: 2.6 }
+        ]),
         // 阶梯式平台：从低到高，形成跳跃路径
         mid: [
           { x: 200, scale: 2.5 },   // 低阶梯
@@ -1210,8 +1284,12 @@ export class GameScene extends Phaser.Scene {
       {
         range: [screenWidth * 2, this.worldWidth],
         variant: 2,
-        // 第三部分：最终区域，超大地面平台，挑战区域
-        ground: createConnectedGround(screenWidth * 2 + 50, this.worldWidth - 50, [5.0, 4.5, 4.8, 4.2, 4.0, 3.8]),
+        // 第三部分：最终区域，超大地面平台，挑战区域，加入一处大间隙
+        ground: createGroundWithGaps(screenWidth * 2, this.worldWidth, [
+          { scale: 3.4 },
+          { scale: 3.2, gap: 180 },
+          { scale: 3.3 }
+        ]),
         // 高台结构：形成最后的挑战
         mid: [
           { x: screenWidth * 2 + 250, scale: 3.5 },
@@ -1236,25 +1314,38 @@ export class GameScene extends Phaser.Scene {
   }
 
   createCheckpoints() {
+    // 清理旧的存档点
+    if (this.checkpoints && this.checkpoints.length > 0) {
+      this.checkpoints.forEach(cp => cp?.destroy())
+    }
+    this.checkpoints = []
+    
     // 根据关卡ID生成存档点
     const checkpointPositions = this.getCheckpointPositions()
     
     checkpointPositions.forEach((pos, index) => {
       // 确保位置在平台上
+      let spawnY = this.groundY - 20
       const platform = this.getPlatformAt(pos.x, this.groundY)
       if (platform) {
-        const y = this.getPlatformSurfaceY(platform) - 16 // 存档点中心点在平台表面上方
-        const checkpoint = new Checkpoint(this, pos.x, y, index + 1)
-        this.checkpoints.push(checkpoint)
-        
-        // 设置碰撞检测（但不阻止玩家移动）
-        this.physics.add.overlap(this.player, checkpoint)
+        spawnY = this.getPlatformSurfaceY(platform) - 16
       }
+      const checkpoint = new Checkpoint(this, pos.x, spawnY, index + 1)
+      this.checkpoints.push(checkpoint)
+      
+      // 设置碰撞检测（但不阻止玩家移动）
+      this.physics.add.overlap(this.player, checkpoint)
     })
     
     // 如果有存档数据，恢复上次激活的存档点状态
     if (this.runState?.lastCheckpoint) {
       this.restoreCheckpointState(this.runState.lastCheckpoint)
+    } else if (this.checkpoints.length > 0) {
+      // 没有存档数据时，默认激活第一个存档点（玩家出生点）
+      this.activateCheckpoint(this.checkpoints[0])
+      this.updateCheckpointStatusText('存档点：已激活（出生点）')
+    } else {
+      this.updateCheckpointStatusText('存档点：未激活')
     }
   }
   
@@ -1267,14 +1358,16 @@ export class GameScene extends Phaser.Scene {
     positions.push({ x: 300, y: this.groundY })
     
     // 根据关卡ID和难度添加更多存档点
-    const areaCount = this.levelConfig?.areaCount || 3
+    const areaCount = this.levelConfig?.areaCount || AREA_CONFIG.TOTAL_AREAS || 6
     const areaWidth = AREA_CONFIG.AREA_WIDTH
     
-    // 在每个区域的中间位置放置存档点
-    for (let i = 1; i < areaCount; i++) {
-      const x = areaWidth * i + areaWidth / 2
-      positions.push({ x: x, y: this.groundY })
-    }
+    // 最多两个额外存档点：中段和BOSS前
+    const midAreaIndex = Math.max(1, Math.floor(areaCount / 2) - 1)
+    const midX = areaWidth * midAreaIndex + areaWidth * 0.5
+    positions.push({ x: midX, y: this.groundY })
+    
+    const bossAreaStart = areaWidth * (areaCount - 1)
+    positions.push({ x: bossAreaStart - areaWidth * 0.2, y: this.groundY })
     
     return positions
   }
@@ -1629,11 +1722,108 @@ export class GameScene extends Phaser.Scene {
       this.sessionRewards.enemies = (this.sessionRewards.enemies || 0) + 1
     }
     
-    // 应用击杀爆炸效果
+    // 应用永久道具的击杀爆炸效果
     if (this.activeItemEffects?.explosionOnKill && 
         Math.random() < this.activeItemEffects.explosionOnKill.chance) {
       this.createExplosionOnKill(enemy.x, enemy.y)
     }
+    
+    // 应用临时道具效果
+    if (this.tempItemEffects) {
+      // 额外金币掉落
+      if (this.tempItemEffects.tempExtraGoldDrop && 
+          Math.random() < this.tempItemEffects.tempExtraGoldDrop.chance) {
+        const extraGold = Phaser.Math.Between(
+          this.tempItemEffects.tempExtraGoldDrop.min || 5,
+          this.tempItemEffects.tempExtraGoldDrop.max || 15
+        )
+        this.grantReward(extraGold, 0)
+        this.showFloatingText(enemy.x, enemy.y - 30, `额外金币 +${extraGold}`, 0xffd700)
+      }
+      
+      // 经验球掉落
+      if (this.tempItemEffects.tempExpOrbDrop && 
+          Math.random() < this.tempItemEffects.tempExpOrbDrop.chance) {
+        const expAmount = Phaser.Math.Between(
+          this.tempItemEffects.tempExpOrbDrop.min || 10,
+          this.tempItemEffects.tempExpOrbDrop.max || 20
+        )
+        // 创建经验球道具
+        this.createExpOrb(enemy.x, enemy.y, expAmount)
+      }
+      
+      // 击杀回血
+      if (this.tempItemEffects.tempKillHeal && 
+          Math.random() < this.tempItemEffects.tempKillHeal.chance && this.player) {
+        const healAmount = Phaser.Math.Between(
+          this.tempItemEffects.tempKillHeal.min || 5,
+          this.tempItemEffects.tempKillHeal.max || 15
+        )
+        this.player.health = Math.min(this.player.maxHealth, this.player.health + healAmount)
+        this.showFloatingText(enemy.x, enemy.y - 30, `回血 +${healAmount}`, 0x00ff00)
+      }
+    }
+  }
+  
+  // 创建经验球
+  createExpOrb(x, y, expAmount) {
+    // 如果没有纹理，创建一个图形纹理
+    if (!this.textures.exists('expOrb')) {
+      const graphics = this.add.graphics()
+      graphics.fillStyle(0x4ac1ff, 1)
+      graphics.fillCircle(8, 8, 8)
+      graphics.lineStyle(2, 0x88ddff, 1)
+      graphics.strokeCircle(8, 8, 8)
+      graphics.generateTexture('expOrb', 16, 16)
+      graphics.destroy()
+    }
+    
+    // 创建一个物理精灵作为经验球
+    const orb = this.physics.add.sprite(x, y, 'expOrb')
+    orb.setDisplaySize(16, 16)
+    
+    // 设置物理属性
+    orb.body.setSize(16, 16)
+    orb.body.setAllowGravity(true)
+    orb.body.setCollideWorldBounds(false)
+    
+    // 添加外圈发光效果
+    const glow = this.add.circle(x, y, 10, 0x88ddff, 0.5)
+    glow.setDepth(orb.depth - 1)
+    
+    // 存储经验值
+    orb.expAmount = expAmount
+    
+    // 添加碰撞检测（玩家拾取）
+    this.physics.add.overlap(orb, this.player, () => {
+      this.grantReward(0, orb.expAmount)
+      this.showFloatingText(orb.x, orb.y - 20, `+${orb.expAmount} 经验`, 0x4ac1ff)
+      glow.destroy()
+      orb.destroy()
+    })
+    
+    // 添加碰撞到平台
+    if (this.platforms) {
+      this.physics.add.collider(orb, this.platforms)
+    }
+    
+    // 添加浮动动画
+    this.tweens.add({
+      targets: [orb, glow],
+      y: y - 10,
+      duration: 1000,
+      yoyo: true,
+      repeat: -1,
+      ease: 'Sine.easeInOut'
+    })
+    
+    // 5秒后自动消失
+    this.time.delayedCall(5000, () => {
+      if (orb && orb.active) {
+        glow.destroy()
+        orb.destroy()
+      }
+    })
   }
   
   // 创建击杀爆炸效果
@@ -1663,7 +1853,8 @@ export class GameScene extends Phaser.Scene {
     this.enemies.forEach(enemy => {
       if (enemy && enemy.active && !enemy.isDead) {
         const distance = Phaser.Math.Distance.Between(x, y, enemy.x, enemy.y)
-        if (distance <= radius) {
+        // 确保距离大于0，防止敌人伤害自己（如果爆炸点在敌人身上）
+        if (distance <= radius && distance > 5) {
           enemy.takeDamage(explosionDamage)
           this.showFloatingText(enemy.x, enemy.y - 30, `爆炸 ${explosionDamage}`, 0xff4444)
         }
@@ -1700,7 +1891,7 @@ export class GameScene extends Phaser.Scene {
       this.sessionRewards = { gold: 0, exp: 0, enemies: 0, unlockedItems: [] }
     }
     
-    // 应用道具效果加成
+    // 应用永久道具效果加成
     if (this.activeItemEffects) {
       if (this.activeItemEffects.goldBonus && goldDelta > 0) {
         goldDelta = Math.floor(goldDelta * (1 + this.activeItemEffects.goldBonus))
@@ -1976,107 +2167,152 @@ export class GameScene extends Phaser.Scene {
       }
     }
 
-    // 创建敌人
-    selectedPositions.forEach(pos => {
-      const enemy = new Enemy(this, pos.x, pos.y, pos.type, this.levelConfig.difficulty)
-      
-      // 确保敌人可见且活跃
-      enemy.setVisible(true)
-      enemy.setActive(true)
-      
-      // 确保敌人有物理体
-      if (!enemy.body) {
-        this.physics.add.existing(enemy)
+    // 保存生成数据，便于后续按照存档点重生
+    this.enemySpawnData = selectedPositions.map((pos, index) => ({
+      ...pos,
+      spawnId: index
+    }))
+    
+    // 创建敌人（确保在创建敌人后再应用道具效果，防止开局伤害）
+    this.enemySpawnData.forEach(pos => {
+      const enemy = this.spawnEnemyAtPosition(pos)
+      if (enemy) {
+        this.enemies.push(enemy)
       }
-      
-      // 先设置物理属性，防止掉落
-      if (!enemy.isFlying) {
-        enemy.body.setAllowGravity(true)
-        enemy.body.setCollideWorldBounds(false)
-        // 先添加碰撞器，防止掉落
+    })
+    
+    // 确保击败敌人数量初始化为0（在敌人创建后）
+    if (this.sessionRewards) {
+      this.sessionRewards.enemies = 0
+    }
+  }
+
+  spawnEnemyAtPosition(pos) {
+    if (!pos) return null
+    // 计算敌人难度：关卡难度 + 玩家等级调整（每级+0.1，最多+2）
+    const playerLevel = this.playerData?.level || 1
+    const levelDifficulty = this.levelConfig.difficulty || 1
+    const playerLevelBonus = Math.min((playerLevel - 1) * 0.1, 2.0) // 最多+2难度
+    const finalDifficulty = levelDifficulty + playerLevelBonus
+    const enemy = new Enemy(this, pos.x, pos.y, pos.type, finalDifficulty)
+    
+    // 确保敌人可见且活跃
+    enemy.setVisible(true)
+    enemy.setActive(true)
+    
+    // 确保敌人有物理体
+    if (!enemy.body) {
+      this.physics.add.existing(enemy)
+    }
+    
+    // 先设置物理属性，防止掉落
+    if (!enemy.isFlying) {
+      enemy.body.setAllowGravity(true)
+      enemy.body.setCollideWorldBounds(false)
+      // 先添加碰撞器，防止掉落
       this.physics.add.collider(enemy, this.platforms, null, null, this)
       if (this.movingPlatforms) {
         this.physics.add.collider(enemy, this.movingPlatforms, null, null, this)
       }
-      } else {
-        enemy.body.setAllowGravity(false)
-        enemy.body.setCollideWorldBounds(false)
+    } else {
+      enemy.body.setAllowGravity(false)
+      enemy.body.setCollideWorldBounds(false)
+    }
+    
+    // 根据平台表面重新定位，确保落在平台上方
+    const bodyHeight = enemy.body?.height || enemy.height || 32
+    let platformTop = pos.platformTop
+    
+    // 如果 platformTop 未定义，尝试从 platformRef 获取
+    if (platformTop === undefined || platformTop === null) {
+      if (pos.platformRef) {
+        const bounds = this.getPlatformBounds(pos.platformRef)
+        platformTop = bounds ? bounds.top : null
       }
-      
-      // 根据平台表面重新定位，确保落在平台上方
-      const bodyHeight = enemy.body?.height || enemy.height || 32
-      let platformTop = pos.platformTop
-      
-      // 如果 platformTop 未定义，尝试从 platformRef 获取
+      // 如果还是没有，使用 platformY 或 groundY
       if (platformTop === undefined || platformTop === null) {
-        if (pos.platformRef) {
-          const bounds = this.getPlatformBounds(pos.platformRef)
-          platformTop = bounds ? bounds.top : null
-        }
-        // 如果还是没有，使用 platformY 或 groundY
-        if (platformTop === undefined || platformTop === null) {
-          platformTop = pos.platformY ? (pos.platformY - bodyHeight / 2) : (this.groundY - 20)
-        }
+        platformTop = pos.platformY ? (pos.platformY - bodyHeight / 2) : (this.groundY - 20)
       }
-      
-      // 验证 platformTop 是否合理
-      if (platformTop > this.groundY + 50) {
-        // 如果 platformTop 不合理，尝试找到最近的平台
-        const nearestPlatform = this.findNearestPlatformForEnemy(pos.x, pos.y)
-        if (nearestPlatform) {
-          const bounds = this.getPlatformBounds(nearestPlatform)
-          if (bounds) {
-            platformTop = bounds.top
-          } else {
-            platformTop = this.groundY - 20
-          }
+    }
+    
+    // 验证 platformTop 是否合理
+    if (platformTop > this.groundY + 50) {
+      // 如果 platformTop 不合理，尝试找到最近的平台
+      const nearestPlatform = this.findNearestPlatformForEnemy(pos.x, pos.y)
+      if (nearestPlatform) {
+        const bounds = this.getPlatformBounds(nearestPlatform)
+        if (bounds) {
+          platformTop = bounds.top
         } else {
           platformTop = this.groundY - 20
         }
+      } else {
+        platformTop = this.groundY - 20
       }
-      
-      let alignedY = platformTop - bodyHeight / 2
-      if (enemy.isFlying) {
-        alignedY -= 60
-      } else if (pos.type === ENEMY_TYPES.TANK) {
-        alignedY = platformTop - bodyHeight / 2 + 4
+    }
+    
+    let alignedY = platformTop - bodyHeight / 2
+    if (enemy.isFlying) {
+      alignedY -= 60
+    } else if (pos.type === ENEMY_TYPES.TANK) {
+      alignedY = platformTop - bodyHeight / 2 + 4
+    }
+    
+    // 设置位置
+    enemy.setY(alignedY)
+    if (enemy.isFlying) {
+      enemy.baseY = alignedY
+    }
+    
+    // 更新物理体
+    if (enemy.body) {
+      enemy.body.setSize(enemy.body.width, enemy.body.height, true)
+      enemy.body.updateFromGameObject()
+    }
+    
+    // 立即验证位置（非飞行敌人）
+    if (!enemy.isFlying) {
+      const footY = enemy.y + bodyHeight / 2 + 5
+      if (!this.isPointOnPlatform(enemy.x, footY, 10, 15)) {
+        // 找到最近的平台并调整位置
+        const nearestPlatform = this.findNearestPlatformForEnemy(enemy.x, enemy.y)
+        if (nearestPlatform) {
+          const surfaceY = this.getPlatformSurfaceY(nearestPlatform)
+          if (surfaceY !== null) {
+            enemy.setY(surfaceY - bodyHeight / 2)
+            enemy.body.updateFromGameObject()
+          }
+        } else {
+          // 如果找不到平台，放到地面上
+          enemy.setY(this.groundY - bodyHeight / 2 - 20)
+          enemy.body.updateFromGameObject()
+        }
       }
-      
-      // 设置位置
-      enemy.setY(alignedY)
-      if (enemy.isFlying) {
-        enemy.baseY = alignedY
-      }
-      
-      // 更新物理体
-      if (enemy.body) {
-        enemy.body.setSize(enemy.body.width, enemy.body.height, true)
-        enemy.body.updateFromGameObject()
-      }
-      
-      // 立即验证位置（非飞行敌人）
-      if (!enemy.isFlying) {
-        const footY = enemy.y + bodyHeight / 2 + 5
-        if (!this.isPointOnPlatform(enemy.x, footY, 10, 15)) {
-          // 找到最近的平台并调整位置
+    }
+    
+    // 延迟检查作为备用（防止某些边缘情况）
+    // 注意：如果敌人掉出边界，不要自动死亡，而是重新定位到平台上
+    this.time.delayedCall(100, () => {
+      if (enemy && enemy.active && !enemy.isDead && !enemy.isFlying) {
+        // 检查敌人是否掉出边界
+        const deathY = this.deathY || (this.worldHeight + 100)
+        if (enemy.y > deathY) {
+          // 如果掉出边界，重新定位到最近的平台，而不是死亡
           const nearestPlatform = this.findNearestPlatformForEnemy(enemy.x, enemy.y)
           if (nearestPlatform) {
             const surfaceY = this.getPlatformSurfaceY(nearestPlatform)
             if (surfaceY !== null) {
-              enemy.setY(surfaceY - bodyHeight / 2)
+              enemy.setY(surfaceY - (enemy.body?.height || enemy.height || 32) / 2)
               enemy.body.updateFromGameObject()
+              // 重置速度
+              if (enemy.body) {
+                enemy.body.setVelocityY(0)
+                enemy.body.setVelocityX(0)
+              }
             }
-      } else {
-            // 如果找不到平台，放到地面上
-            enemy.setY(this.groundY - bodyHeight / 2 - 20)
-            enemy.body.updateFromGameObject()
           }
-        }
-      }
-      
-      // 延迟检查作为备用（防止某些边缘情况）
-      this.time.delayedCall(100, () => {
-        if (enemy && enemy.active && !enemy.isFlying) {
+        } else {
+          // 正常的位置检查
           const footY = enemy.y + (enemy.body?.height || enemy.height || 32) / 2 + 5
           if (!this.isPointOnPlatform(enemy.x, footY, 10, 15)) {
             const nearestPlatform = this.findNearestPlatformForEnemy(enemy.x, enemy.y)
@@ -2084,21 +2320,49 @@ export class GameScene extends Phaser.Scene {
               const surfaceY = this.getPlatformSurfaceY(nearestPlatform)
               if (surfaceY !== null) {
                 enemy.setY(surfaceY - (enemy.body?.height || enemy.height || 32) / 2)
-              enemy.body.updateFromGameObject()
+                enemy.body.updateFromGameObject()
               }
             }
           }
         }
-      })
-      // 碰撞检测 - 伤害由Player的takeDamage方法处理，它内部有冷却时间
-      this.physics.add.collider(enemy, this.player, () => {
-        const damage = this.player.takeDamage(enemy.damage)
-        if (damage > 0) {
-          this.updateUI()
+      }
+    })
+    // 碰撞检测 - 伤害由Player的takeDamage方法处理，它内部有冷却时间
+    this.physics.add.collider(enemy, this.player, () => {
+      const damage = this.player.takeDamage(enemy.damage)
+      if (damage > 0) {
+        this.updateUI()
+      }
+    })
+    
+    return enemy
+  }
+
+  respawnEnemiesAfterCheckpoint(checkpointX = 0) {
+    const boundary = Math.max(0, checkpointX || 0)
+    
+    if (!this.enemySpawnData || this.enemySpawnData.length === 0) {
+      this.createEnemies()
+      return
+    }
+    
+    // 清理当前敌人
+    this.enemies.forEach(enemy => {
+      if (enemy && enemy.destroy) {
+        enemy.destroy()
+      }
+    })
+    this.enemies = []
+    
+    // 仅重生存档点之后的敌人
+    this.enemySpawnData
+      .filter(pos => pos.x >= boundary)
+      .forEach(pos => {
+        const enemy = this.spawnEnemyAtPosition(pos)
+        if (enemy) {
+          this.enemies.push(enemy)
         }
       })
-      this.enemies.push(enemy)
-    })
   }
 
   createItems() {
@@ -2456,8 +2720,10 @@ export class GameScene extends Phaser.Scene {
     
     // 计算敌人击败进度
     const totalEnemies = this.levelConfig.enemyCount || 10
-    const defeatedEnemies = totalEnemies - this.enemies.filter(e => e && e.active && !e.isDead).length
-    const progressPercent = Math.min(1, defeatedEnemies / totalEnemies)
+    const activeEnemies = this.enemies.filter(e => e && e.active && !e.isDead).length
+    // 使用sessionRewards.enemies作为击败数量，确保不会出现负数
+    const defeatedEnemies = Math.max(0, Math.min(this.sessionRewards?.enemies || 0, totalEnemies))
+    const progressPercent = Math.min(1, Math.max(0, defeatedEnemies / totalEnemies))
     
     // 更新进度条 (面板宽度360 - 左右边距36 = 324)
     const progressBarWidth = 324
@@ -2844,7 +3110,15 @@ export class GameScene extends Phaser.Scene {
   }
 
   update() {
-    if (this.gameOver) return
+    // 如果游戏已结束，立即返回，不执行任何更新
+    if (this.gameOver) {
+      return
+    }
+    
+    // 如果玩家已死亡且正在处理，也返回
+    if (this.player && this.player._isDying) {
+      return
+    }
     
     // 处理T键打开属性页面
     if (this.attributesKey && Phaser.Input.Keyboard.JustDown(this.attributesKey)) {
@@ -2875,6 +3149,11 @@ export class GameScene extends Phaser.Scene {
     this.handleCheckpointInteraction()
 
     // 玩家移动 - 支持方向键和WASD（移除空气墙限制，允许自由移动）
+    // 检查玩家是否有效且未死亡
+    if (!this.player || !this.player.active || this.player._isDying || !this.player.body) {
+      return
+    }
+    
     const leftPressed = this.cursors.left.isDown || this.wasd.left.isDown
     const rightPressed = this.cursors.right.isDown || this.wasd.right.isDown
     
@@ -2950,7 +3229,8 @@ export class GameScene extends Phaser.Scene {
     }
     
     // 强制确保玩家重力启用（修复不掉落问题）
-    if (this.player?.body) {
+    // 添加检查，避免在死亡或游戏结束时执行，防止卡死
+    if (this.player?.body && !this.gameOver && !this.player._isDying) {
       // 强制启用重力，无论什么情况
       this.player.body.setAllowGravity(true)
       
@@ -2982,13 +3262,18 @@ export class GameScene extends Phaser.Scene {
       }
       
       // 更严格的平台检查：如果玩家不在平台上，但touching.down为true，可能是碰撞体问题
+      // 优化边缘检测，避免在平台边缘时频繁调整导致卡死
       if (body.touching?.down && !this.playerDroppingState) {
         const halfHeight = (body.height || 48) / 2
         const footY = this.player.y + halfHeight
-        const platformBelow = this.getPlatformAt(this.player.x, footY, 5, 3)
+        // 增加检测范围，避免在边缘处误判
+        const platformBelow = this.getPlatformAt(this.player.x, footY, 15, 8)
         if (!platformBelow) {
-          // 玩家认为在平台上，但实际没有平台，强制掉落
-          body.setVelocityY(50)
+          // 玩家认为在平台上，但实际没有平台
+          // 只在速度很小时才强制掉落，避免频繁调整
+          if (Math.abs(body.velocity.y) < 10) {
+            body.setVelocityY(50)
+          }
         }
       }
     }
@@ -3023,7 +3308,23 @@ export class GameScene extends Phaser.Scene {
       }
       
       // 检查敌人是否掉出世界
+      // 如果敌人掉出边界，尝试重新定位到平台上，而不是直接死亡（防止游戏开始时敌人自动死亡）
       if (enemy.y > deathY) {
+        // 尝试找到最近的平台并重新定位
+        const nearestPlatform = this.findNearestPlatformForEnemy(enemy.x, enemy.y)
+        if (nearestPlatform) {
+          const surfaceY = this.getPlatformSurfaceY(nearestPlatform)
+          if (surfaceY !== null) {
+            enemy.setY(surfaceY - (enemy.body?.height || enemy.height || 32) / 2)
+            if (enemy.body) {
+              enemy.body.setVelocityY(0)
+              enemy.body.setVelocityX(0)
+              enemy.body.updateFromGameObject()
+            }
+            continue // 重新定位成功，不死亡
+          }
+        }
+        // 如果找不到平台，才让敌人死亡
         enemy.die()
         this.enemies.splice(i, 1)
         continue
@@ -3109,39 +3410,69 @@ export class GameScene extends Phaser.Scene {
     this.uiUpdateTimer += delta / 1000
 
     // 检查玩家是否在最底层平台上，如果是则禁用下落
-    const playerFootY = this.player.y + (this.player.body?.height || 48) / 2
-    const groundPlatforms = this.getGroundPlatforms()
-    let isOnGroundPlatform = false
-    
-    if (groundPlatforms.length > 0) {
-      groundPlatforms.forEach(platform => {
-        const bounds = this.getPlatformBounds(platform)
-        if (bounds) {
-          const onPlatformX = this.player.x >= bounds.left - 10 && this.player.x <= bounds.right + 10
-          const onPlatformY = playerFootY >= bounds.top - 5 && playerFootY <= bounds.top + 20
-          if (onPlatformX && onPlatformY) {
-            isOnGroundPlatform = true
-            // 如果玩家在最底层平台上且正在下落，禁用下落
-            if (this.player.body.velocity.y > 0) {
-              this.player.body.setVelocityY(0)
-              // 确保玩家站在平台表面
-              const surfaceY = bounds.top
-              this.player.setY(surfaceY - (this.player.body?.height || 48) / 2)
-              this.player.body.updateFromGameObject()
+    // 添加检查，避免在死亡或游戏结束时执行，防止卡死
+    // 优化边缘检测，避免在平台边缘时卡死
+    if (this.player && !this.gameOver && !this.player._isDying && this.player.body) {
+      const playerFootY = this.player.y + (this.player.body?.height || 48) / 2
+      const groundPlatforms = this.getGroundPlatforms()
+      let isOnGroundPlatform = false
+      
+      if (groundPlatforms.length > 0) {
+        for (const platform of groundPlatforms) {
+          const bounds = this.getPlatformBounds(platform)
+          if (bounds) {
+            // 更严格的边界检测：玩家必须在平台范围内（考虑玩家宽度）
+            const playerHalfWidth = (this.player.body?.width || 24) / 2
+            const onPlatformX = this.player.x >= bounds.left - playerHalfWidth && 
+                               this.player.x <= bounds.right + playerHalfWidth
+            const onPlatformY = playerFootY >= bounds.top - 5 && playerFootY <= bounds.top + 20
+            
+            // 只有在玩家完全在平台范围内时才处理
+            if (onPlatformX && onPlatformY) {
+              isOnGroundPlatform = true
+              // 如果玩家在最底层平台上且正在下落，禁用下落
+              if (this.player.body.velocity.y > 0) {
+                this.player.body.setVelocityY(0)
+                // 确保玩家站在平台表面（但不要频繁设置位置，避免卡死）
+                const currentY = this.player.y
+                const targetY = bounds.top - (this.player.body?.height || 48) / 2
+                // 只在位置差异较大时才调整，避免每帧都调整导致卡死
+                if (Math.abs(currentY - targetY) > 2) {
+                  this.player.setY(targetY)
+                  this.player.body.updateFromGameObject()
+                }
+              }
+              break // 找到匹配的平台后退出循环
             }
           }
         }
-      })
+      }
+      
+      // 如果玩家不在最底层平台上，且不在穿透状态，允许正常下落
+      // 这可以防止在边缘处卡死
+      if (!isOnGroundPlatform && !this.playerDroppingState && this.player.body.touching?.down) {
+        // 检查玩家是否真的在平台上（使用更精确的检测）
+        const footY = this.player.y + (this.player.body?.height || 48) / 2
+        const platformBelow = this.getPlatformAt(this.player.x, footY, 15, 10)
+        if (!platformBelow) {
+          // 玩家不在平台上，允许下落
+          // 不强制设置速度，让物理引擎自然处理
+        }
+      }
     }
     
-    // 如果玩家掉出死亡线，造成伤害（正常掉落应该死亡）
-    if (this.player.y > deathY) {
-      this.player.takeDamage(999)
-    }
-
-    // 检查游戏结束
-    if (this.player.health <= 0) {
-      this.endGame(false)
+    // 如果玩家掉出死亡线，直接触发死亡，避免重复调用takeDamage
+    // 只有在玩家未死亡且未标记为死亡时才处理
+    if (this.player && !this.player._isDying && !this.gameOver && this.player.y > deathY) {
+      if (!this.player._fallingDamageApplied) {
+        this.player._fallingDamageApplied = true
+        // 直接设置生命值为0，避免重复调用takeDamage导致卡死
+        this.player.health = 0
+        // 立即调用die()，但只调用一次
+        if (!this.player._isDying && !this._endGameCalled) {
+          this.player.die()
+        }
+      }
     }
 
     // 检查所有敌人是否被消灭 - 修复检测逻辑
@@ -3238,8 +3569,11 @@ export class GameScene extends Phaser.Scene {
         }
         
         // 检查是否按下F键或R键（增加备选按键）
-        if ((this.interactKey && Phaser.Input.Keyboard.JustDown(this.interactKey)) || 
-            (this.altInteractKey && Phaser.Input.Keyboard.JustDown(this.altInteractKey))) {
+        if (
+          (this.interactKey && Phaser.Input.Keyboard.JustDown(this.interactKey)) ||
+          (this.altInteractKey && Phaser.Input.Keyboard.JustDown(this.altInteractKey)) ||
+          (this.secondaryInteractKey && Phaser.Input.Keyboard.JustDown(this.secondaryInteractKey))
+        ) {
           console.log('进入下一关')
           this.enterNextLevel()
         }
@@ -3586,30 +3920,34 @@ export class GameScene extends Phaser.Scene {
     // 显示右箭头提示
     this.showRightArrowHint()
     
-    this.showNextLevelButton()
+    if (this.allEnemiesDefeated) {
+      this.showNextLevelButton()
+    }
     
     console.log('传送门已激活，状态:', this.portal.canInteract)
   }
   
   playVictorySound() {
     try {
-      let audioContext
-      if (this.sound && this.sound.context) {
-        audioContext = this.sound.context
-      } else {
-        audioContext = new (window.AudioContext || window.webkitAudioContext)()
+      const AudioContextClass = window.AudioContext || window.webkitAudioContext
+      if (!AudioContextClass) return
+      let audioContext = this.soundscapeCtx
+      if (!audioContext || audioContext.state === 'closed') {
+        audioContext = new AudioContextClass()
       }
-      
-      // 检查 AudioContext 状态，如果已关闭则无法使用
       if (!audioContext || audioContext.state === 'closed') {
         return
       }
-      
-      // 如果处于 suspended 状态，尝试恢复
+      // 如果处于 suspended 状态，尝试恢复（确保不是 closed 状态）
       if (audioContext.state === 'suspended') {
-        audioContext.resume().catch(() => {
-          return // 恢复失败，直接返回
+        audioContext.resume().catch((error) => {
+          // 如果恢复失败（可能是 closed 状态），静默处理
+          console.warn('无法恢复 AudioContext:', error)
+          return
         })
+      } else if (audioContext.state === 'closed') {
+        // 如果已经关闭，无法使用
+        return
       }
       
       // 创建胜利音效（上升的音调）
@@ -4663,6 +5001,24 @@ export class GameScene extends Phaser.Scene {
   }
   
   endGame(victory) {
+    // 防止重复调用
+    if (this.gameOver) {
+      console.log('endGame已被调用，忽略重复调用')
+      return
+    }
+    
+    // 立即设置gameOver标志，防止重复调用
+    this.gameOver = true
+    this._endGameCalled = true
+    
+    // 暂停物理系统和更新循环，防止继续执行
+    if (this.physics && this.physics.isPaused !== true) {
+      this.physics.pause()
+    }
+    if (this.sys && this.sys.isPaused !== true) {
+      this.sys.pause()
+    }
+    
     // 检查是否为死亡且有激活的存档点
     if (!victory && this.lastActiveCheckpoint) {
       console.log('玩家死亡，尝试从存档点复活:', this.lastActiveCheckpoint.id);
@@ -4677,14 +5033,20 @@ export class GameScene extends Phaser.Scene {
       }
       
       // 从存档点复活（无论是否登录）
-      this.restartFromCheckpoint()
+      // 立即执行，不使用延迟，避免与endGame的延迟跳转冲突
+      try {
+        if (this.restartFromCheckpoint) {
+          this.restartFromCheckpoint()
+        }
+      } catch (error) {
+        console.error('从存档点复活失败:', error)
+        // 如果复活失败，继续执行正常的死亡流程
+        this.gameOver = true
+      }
       return
     } else if (!victory) {
       console.warn('没有激活的存档点，无法复活');
     }
-    
-    if (this.gameOver) return
-    this.gameOver = true
     
     // 获取用户登录状态
     const isLoggedIn = authService.isAuthenticated()
@@ -4692,6 +5054,9 @@ export class GameScene extends Phaser.Scene {
     if (victory) {
       // 通关：保存本关获得的金币和经验
       console.log('通关，保存本关获得的奖励')
+      // 清除临时道具效果（只在下一局生效）
+      this.playerData.tempItemEffects = {}
+      console.log('已清除临时道具效果（通关）')
       // playerData已经在grantReward中更新了，直接保存即可
       Storage.savePlayerData(this.playerData)
         .then(() => {
@@ -4715,6 +5080,10 @@ export class GameScene extends Phaser.Scene {
       // 回滚金币和经验到初始状态
       this.playerData.gold = this.initialGold
       this.playerData.exp = this.initialExp
+      
+      // 清除临时道具效果（只在下一局生效）
+      this.playerData.tempItemEffects = {}
+      console.log('已清除临时道具效果（死亡）')
       
       // 重新计算等级（因为经验回滚了）
       // 需要重新计算等级，因为经验可能减少了
@@ -4742,29 +5111,27 @@ export class GameScene extends Phaser.Scene {
     const rewards = victory ? this.levelConfig.reward : { gold: 0, exp: 0 }
     
     // 延迟跳转，让玩家看到结果
-    this.time.delayedCall(2000, () => {
-      // 只有在登录状态下或胜利时才触发游戏结束事件（进入下一关）
-      if (isLoggedIn || victory) {
-        // 触发自定义事件，让Vue组件处理路由跳转
-        const event = new CustomEvent('gameEnd', {
-          detail: {
-            victory: victory,
-            levelId: this.levelId,
-            gold: this.sessionRewards?.gold || rewards.gold,
-            exp: this.sessionRewards?.exp || rewards.exp,
-            unlockedItems: this.sessionRewards?.unlockedItems || []
-          }
-        })
-        window.dispatchEvent(event)
-      } else {
-        // 游客状态死亡时，重新开始当前关卡
-        const restartEvent = new CustomEvent('restartLevel', {
-          detail: {
-            levelId: this.levelId
-          }
-        })
-        window.dispatchEvent(restartEvent)
+    // 使用更短的延迟，避免卡死
+    this.time.delayedCall(1000, () => {
+      // 检查是否已经被处理（比如从存档点复活）
+      if (this.gameOver === false) {
+        // 如果gameOver被重置为false，说明已经从存档点复活，不需要跳转
+        console.log('已从存档点复活，取消跳转')
+        return
       }
+      
+      // 无论登录状态如何，都跳转到GameOver页面显示结果
+      // 触发自定义事件，让Vue组件处理路由跳转
+      const event = new CustomEvent('gameEnd', {
+        detail: {
+          victory: victory,
+          levelId: this.levelId,
+          gold: this.sessionRewards?.gold || rewards.gold,
+          exp: this.sessionRewards?.exp || rewards.exp,
+          unlockedItems: this.sessionRewards?.unlockedItems || []
+        }
+      })
+      window.dispatchEvent(event)
     })
   }
   
@@ -4848,9 +5215,62 @@ export class GameScene extends Phaser.Scene {
       
       // 保存当前玩家数据到本地和云端
       this.savePlayerDataToStorage(this.playerData)
+      
+      // 在右上角显示自动存档提示
+      this.showSaveNotification()
     } catch (error) {
       console.error('保存游戏状态时出错:', error)
     }
+  }
+  
+  // 显示存档提示（右上角）
+  showSaveNotification() {
+    // 如果已经存在提示，先移除
+    if (this.saveNotificationText) {
+      this.saveNotificationText.destroy()
+    }
+    
+    // 创建提示文本
+    const screenWidth = this.cameras.main.width
+    const screenHeight = this.cameras.main.height
+    
+    this.saveNotificationText = this.add.text(screenWidth - 20, 20, '已自动存档', {
+      fontSize: '18px',
+      fontFamily: 'Arial',
+      color: '#00ff00',
+      backgroundColor: '#000000',
+      padding: { x: 10, y: 5 },
+      align: 'right'
+    })
+    this.saveNotificationText.setOrigin(1, 0) // 右对齐
+    this.saveNotificationText.setDepth(1000) // 确保在最上层
+    this.saveNotificationText.setAlpha(0) // 初始透明
+    
+    // 淡入动画
+    this.tweens.add({
+      targets: this.saveNotificationText,
+      alpha: 1,
+      duration: 300,
+      ease: 'Power2'
+    })
+    
+    // 2秒后淡出并销毁
+    this.time.delayedCall(2000, () => {
+      if (this.saveNotificationText) {
+        this.tweens.add({
+          targets: this.saveNotificationText,
+          alpha: 0,
+          duration: 300,
+          ease: 'Power2',
+          onComplete: () => {
+            if (this.saveNotificationText) {
+              this.saveNotificationText.destroy()
+              this.saveNotificationText = null
+            }
+          }
+        })
+      }
+    })
   }
   
   restartFromCheckpoint() {
@@ -4865,19 +5285,64 @@ export class GameScene extends Phaser.Scene {
     // 显示复活提示
     this.showFloatingText(this.lastActiveCheckpoint.x, this.lastActiveCheckpoint.y - 50, '从存档点复活中...', 0x00ff00)
     
-    // 重置游戏状态
+    // 重置游戏状态 - 必须在恢复系统之前重置
     this.gameOver = false
+    this._endGameCalled = false
+    // 确保所有可能阻止玩家控制的状态都被重置
+    this.isPaused = false
+    this.overlayLock = false
+    this.playerDroppingState = false
+    
+    // 立即重置传送门状态，防止错误提示进入下一关
+    if (this.portal) {
+      this.portal.canInteract = false
+      if (this.portal.hint) {
+        this.portal.hint.setVisible(false)
+      }
+      if (this.portal.graphics) {
+        this.portal.graphics.setAlpha(0)
+      }
+      if (this.portal.particles) {
+        this.portal.particles.setAlpha(0)
+      }
+    }
+    
+    // 恢复物理系统和更新循环（无条件恢复，避免Phaser内部状态卡在暂停）
+    if (this.physics) {
+      if (this.physics.world?.isPaused) {
+        this.physics.world.isPaused = false
+      }
+      this.physics.resume()
+    }
+    if (this.sys && this.sys.isPaused) {
+      this.sys.resume()
+    }
     
     // 重新创建玩家
     const checkpointPos = this.lastActiveCheckpoint
     
     // 销毁当前玩家
+    if (this.playerPlatformCollider) {
+      this.playerPlatformCollider.destroy()
+      this.playerPlatformCollider = null
+    }
     if (this.player) {
       this.player.destroy()
     }
     
     // 重新创建玩家并设置在存档点位置
     this.player = new Player(this, checkpointPos.x, checkpointPos.y - 40, this.playerData)
+
+    // 复活后重新绑定输入，避免旧的键盘对象在暂停/恢复后失效，导致只能攻击不能移动
+    if (typeof this.rebindInput === 'function') {
+      this.rebindInput()
+    }
+    
+    // 重置玩家死亡标志
+    if (this.player) {
+      this.player._isDying = false
+      this.player._fallingDamageApplied = false
+    }
     
     // 应用存档点状态
     if (this.runState) {
@@ -4906,6 +5371,19 @@ export class GameScene extends Phaser.Scene {
     // 重新设置碰撞
     this.playerPlatformCollider = this.physics.add.collider(this.player, this.platforms)
     this.physics.add.collider(this.player, this.movingPlatforms, this.handleMovingPlatformCollision, null, this)
+    // 重新绑定存档点交互
+    if (this.checkpoints && this.checkpoints.length > 0) {
+      this.checkpoints.forEach(cp => {
+        this.physics.add.overlap(this.player, cp)
+        cp.isActive = cp === this.lastActiveCheckpoint
+        cp.updateVisualState()
+      })
+    }
+    
+    // 确保相机重新跟随玩家
+    if (this.cameras?.main) {
+      this.cameras.main.startFollow(this.player, true, 0.05, 0.05)
+    }
     
     // 重置武器
     if (this.weapon && this.weapon.updatePlayerReference) {
@@ -4914,23 +5392,44 @@ export class GameScene extends Phaser.Scene {
       console.warn('武器引用更新失败');
     }
     
-    // 清除所有敌人并重新创建
-    this.enemies.forEach(enemy => {
-      if (enemy && enemy.destroy) {
-        enemy.destroy()
+    // 确保玩家状态完全重置（在重生敌人之前）
+    if (this.player) {
+      // 确保玩家是活跃的
+      this.player.setActive(true)
+      this.player.setVisible(true)
+      // 确保玩家不在死亡状态
+      this.player._isDying = false
+      // 确保玩家物理属性正确
+      if (this.player.body) {
+        this.player.body.setAllowGravity(true)
+        this.player.body.setVelocity(0, 0)
+        // 确保玩家站在平台上（需要检查body是否存在）
+        if (this.player.body.touching) {
+          this.player.body.touching.down = true
+        }
+        if (this.player.body.blocked) {
+          this.player.body.blocked.down = true
+        }
       }
-    })
-    this.enemies = []
+    }
     
-    // 延迟创建敌人，确保玩家完全初始化
+    // 根据存档点位置重生敌人：存档点之前的敌人保留清理，之后的敌人全部复活
+    // 使用延迟执行，避免卡顿
+    this.time.delayedCall(50, () => {
+      this.respawnEnemiesAfterCheckpoint(checkpointPos.x || 0)
+    })
+    
+    // 重要：在所有必要的游戏元素重新创建后，重新绑定输入
+    // 这确保了所有控制变量都正确初始化
     this.time.delayedCall(100, () => {
-      this.createEnemies()
+      this.rebindInput()
     })
     
     // 显示提示
     this.time.delayedCall(1000, () => {
       this.showFloatingText(checkpointPos.x, checkpointPos.y - 50, '复活成功！', 0x00ff00)
       console.log('从存档点复活成功:', checkpointPos.id);
+      this.setObjective('继续推进并激活下一存档点', '#9dffb6')
     })
     
     // 更新UI
@@ -5017,56 +5516,93 @@ export class GameScene extends Phaser.Scene {
     console.log('存档点已激活:', checkpoint.id, '位置:', {x: checkpoint.x, y: checkpoint.y});
     
     // 显示激活成功的提示
+    this.updateCheckpointStatusText(`存档点：已激活 #${checkpoint.id}`)
+    this.showFloatingText(checkpoint.x, checkpoint.y - 40, '存档点已激活', 0x00ff00)
+  }
+  
+  updateCheckpointStatusText(text) {
+    if (this.checkpointStatusText && text) {
+      this.checkpointStatusText.setText(text)
+    }
   }
   
   // 应用道具效果
   applyItemEffects() {
-    if (!this.playerData || !this.playerData.activeItemEffects) {
-      return
+    // 应用永久道具效果
+    if (this.playerData && this.playerData.activeItemEffects) {
+      const effects = this.playerData.activeItemEffects
+      
+      // 应用护盾
+      if (effects.shield && effects.shield > 0) {
+        this.shieldValue = effects.shield
+        this.createShieldEffect()
+        this.showFloatingText(this.player.x, this.player.y - 50, `护盾 +${this.shieldValue}`, 0x00ffff)
+      }
+      
+      // 应用无敌时间
+      if (effects.invincibility && effects.invincibility > 0) {
+        this.invincibilityTimer = effects.invincibility
+        this.player.setTint(0xffff00)
+        this.time.delayedCall(effects.invincibility, () => {
+          this.player.clearTint()
+          this.showFloatingText(this.player.x, this.player.y - 50, '无敌效果结束', 0xffff00)
+        })
+        this.showFloatingText(this.player.x, this.player.y - 50, `无敌 ${(effects.invincibility / 1000).toFixed(0)}秒`, 0xffff00)
+      }
+      
+      // 应用双倍伤害次数
+      if (effects.doubleDamage && effects.doubleDamage > 0) {
+        this.doubleDamageCount = effects.doubleDamage
+      }
+      
+      // 应用攻击范围扩大
+      if (effects.rangeMultiplier && effects.rangeMultiplier > 1 && this.weapon) {
+        this.weapon.config.range = Math.floor(this.weapon.config.range * effects.rangeMultiplier)
+        this.weapon.config.originalRange = this.weapon.config.originalRange || this.weapon.config.range / effects.rangeMultiplier
+      }
+      
+      // 应用敌人减速（延迟执行，确保敌人已完全生成）
+      if (effects.enemySlow && effects.enemySlow > 0) {
+        this.time.delayedCall(100, () => {
+          this.enemies.forEach(enemy => {
+            if (enemy && enemy.active && !enemy.isDead) {
+              enemy.speed = Math.floor(enemy.speed * (1 - effects.enemySlow))
+            }
+          })
+        })
+      }
+      
+      // 保存永久效果到场景
+      this.activeItemEffects = { ...effects }
     }
     
-    const effects = this.playerData.activeItemEffects
-    
-    // 应用护盾
-    if (effects.shield && effects.shield > 0) {
-      this.shieldValue = effects.shield
-      this.createShieldEffect()
-      this.showFloatingText(this.player.x, this.player.y - 50, `护盾 +${this.shieldValue}`, 0x00ffff)
+    // 应用临时道具效果
+    if (this.playerData && this.playerData.tempItemEffects) {
+      const tempEffects = this.playerData.tempItemEffects
+      
+      // 应用临时护盾
+      if (tempEffects.tempShield && tempEffects.tempShield > 0) {
+        const tempShieldValue = (this.shieldValue || 0) + tempEffects.tempShield
+        this.shieldValue = tempShieldValue
+        this.createShieldEffect()
+        this.showFloatingText(this.player.x, this.player.y - 50, `临时护盾 +${tempEffects.tempShield}`, 0x00ffff)
+      }
+      
+      // 应用敌人减速（延迟执行，确保敌人已完全生成）
+      if (tempEffects.tempEnemySlow && tempEffects.tempEnemySlow > 0) {
+        this.time.delayedCall(100, () => {
+          this.enemies.forEach(enemy => {
+            if (enemy && enemy.active && !enemy.isDead) {
+              enemy.speed = Math.floor(enemy.speed * (1 - tempEffects.tempEnemySlow))
+            }
+          })
+          this.showFloatingText(this.player.x, this.player.y - 50, `敌人减速 ${(tempEffects.tempEnemySlow * 100).toFixed(0)}%`, 0x8888ff)
+        })
+      }
+      
+      // 保存临时效果到场景（用于后续触发）
+      this.tempItemEffects = { ...tempEffects }
     }
-    
-    // 应用无敌时间
-    if (effects.invincibility && effects.invincibility > 0) {
-      this.invincibilityTimer = effects.invincibility
-      this.player.setTint(0xffff00)
-      this.time.delayedCall(effects.invincibility, () => {
-        this.player.clearTint()
-        this.showFloatingText(this.player.x, this.player.y - 50, '无敌效果结束', 0xffff00)
-      })
-      this.showFloatingText(this.player.x, this.player.y - 50, `无敌 ${(effects.invincibility / 1000).toFixed(0)}秒`, 0xffff00)
-    }
-    
-    // 应用双倍伤害次数
-    if (effects.doubleDamage && effects.doubleDamage > 0) {
-      this.doubleDamageCount = effects.doubleDamage
-    }
-    
-    // 应用攻击范围扩大
-    if (effects.rangeMultiplier && effects.rangeMultiplier > 1 && this.weapon) {
-      this.weapon.config.range = Math.floor(this.weapon.config.range * effects.rangeMultiplier)
-      this.weapon.config.originalRange = this.weapon.config.originalRange || this.weapon.config.range / effects.rangeMultiplier
-    }
-    
-    // 应用敌人减速
-    if (effects.enemySlow && effects.enemySlow > 0) {
-      this.enemies.forEach(enemy => {
-        if (enemy && enemy.active) {
-          enemy.speed = Math.floor(enemy.speed * (1 - effects.enemySlow))
-        }
-      })
-    }
-    
-    // 保存效果到场景
-    this.activeItemEffects = { ...effects }
   }
   
   // 创建护盾特效
@@ -5100,7 +5636,7 @@ export class GameScene extends Phaser.Scene {
     
     // 显示护盾吸收特效
     if (absorbed > 0) {
-      this.showFloatingText(this.player.x, this.player.y - 50, `护盾 -${absorbed}`, 0x00ffff)
+      this.showFloatingText(this.player.x, this.player.y - 50, `护盾 -${Math.floor(absorbed)}`, 0x00ffff)
       // 创建护盾破裂特效
       this.createShieldBreakEffect()
     }

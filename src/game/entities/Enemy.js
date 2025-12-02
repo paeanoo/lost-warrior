@@ -1088,15 +1088,19 @@ export class Enemy extends Phaser.Physics.Arcade.Sprite {
         audioContext = new (window.AudioContext || window.webkitAudioContext)()
       }
       
-      // 检查并恢复AudioContext状态，确保在用户交互后启动
-      // 不能恢复已关闭的 AudioContext
+      // 检查 AudioContext 状态，如果已关闭则无法使用
+      if (!audioContext || audioContext.state === 'closed') {
+        return
+      }
+      
+      // 如果处于 suspended 状态，尝试恢复（确保不是 closed 状态）
       if (audioContext.state === 'suspended') {
-        audioContext.resume().catch(error => {
-          console.warn('无法恢复AudioContext:', error)
-          return // 如果恢复失败，直接返回
+        audioContext.resume().catch((error) => {
+          // 如果恢复失败（可能是 closed 状态），静默处理
+          return
         })
       } else if (audioContext.state === 'closed') {
-        // 如果已关闭，无法使用，直接返回
+        // 如果已经关闭，无法使用
         return
       }
       
@@ -1235,11 +1239,20 @@ export class Enemy extends Phaser.Physics.Arcade.Sprite {
         audioContext = new (window.AudioContext || window.webkitAudioContext)()
       }
       
-      // 检查并恢复AudioContext状态，确保在用户交互后启动
+      // 检查 AudioContext 状态，如果已关闭则无法使用
+      if (!audioContext || audioContext.state === 'closed') {
+        return
+      }
+      
+      // 如果处于 suspended 状态，尝试恢复（确保不是 closed 状态）
       if (audioContext.state === 'suspended') {
-        audioContext.resume().catch(error => {
-          console.warn('无法恢复AudioContext:', error)
+        audioContext.resume().catch((error) => {
+          // 如果恢复失败（可能是 closed 状态），静默处理
+          return
         })
+      } else if (audioContext.state === 'closed') {
+        // 如果已经关闭，无法使用
+        return
       }
       
       const oscillator = audioContext.createOscillator()
