@@ -25,8 +25,8 @@ export class AreaSystem {
   
   getAreaType(areaId) {
     if (areaId <= 2) return AREA_CONFIG.AREA_TYPES.WARMUP
-    if (areaId <= 4) return AREA_CONFIG.AREA_TYPES.ADVANCED
-    if (areaId === 5) return AREA_CONFIG.AREA_TYPES.PREP
+    if (areaId <= 5) return AREA_CONFIG.AREA_TYPES.ADVANCED
+    if (areaId <= 7) return AREA_CONFIG.AREA_TYPES.PREP
     return AREA_CONFIG.AREA_TYPES.BOSS
   }
   
@@ -195,7 +195,7 @@ export class RuneSystem {
   
   // 根据区域生成随机符文
   static generateRandomRune(areaId) {
-    const areaType = areaId <= 2 ? 'warmup' : areaId <= 4 ? 'advanced' : areaId === 5 ? 'prep' : 'boss'
+    const areaType = areaId <= 2 ? 'warmup' : areaId <= 5 ? 'advanced' : areaId <= 7 ? 'prep' : 'boss'
     
     // 根据区域类型调整稀有度权重
     let weights = { ...RUNE_RARITY_WEIGHTS }

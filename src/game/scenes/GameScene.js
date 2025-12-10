@@ -3,11 +3,14 @@ import { Enemy } from '../entities/Enemy'
 import { Weapon } from '../entities/Weapon'
 import { Item } from '../entities/Item'
 import { Checkpoint } from '../entities/Checkpoint'
+import { SpecialPlatform, SPECIAL_PLATFORM_TYPES } from '../entities/SpecialPlatform'
 import { Storage } from '../../utils/storage'
 import { authService } from '../../services/auth'
 import { LEVELS, ENEMY_TYPES, WEAPONS, BIOMES, ITEM_TYPES, AREA_CONFIG, SHOP_ITEMS, PLAYER_CONFIG } from '../../config/gameConfig'
 import { rollWeaponInstance, formatWeaponTooltip } from '../systems/roguelite'
 import { AreaSystem, RuneSystem } from '../systems/areaSystem'
+import { LevelPatcher } from '../systems/LevelPatcher'
+import { patchLevelData as preprocessLevelData, resolveLevelType } from '../utils/patchLevelData'
 
 export class GameScene extends Phaser.Scene {
   constructor() {
@@ -17,6 +20,7 @@ export class GameScene extends Phaser.Scene {
     this.items = [] // 道具数组
     this.platforms = null
     this.movingPlatforms = null
+    this.traps = null
     this.cursors = null
     this.weapon = null
     this.levelId = 1
@@ -39,7 +43,7 @@ export class GameScene extends Phaser.Scene {
     this.portal = null // 传送门
     this.maxPlayerX = null // 玩家最大X坐标（根据敌人位置动态调整）
     this.sectionWidth = 1280
-    this.worldWidth = this.sectionWidth * 3 // 缩短为3个屏幕宽度，节奏更紧凑
+    this.worldWidth = this.sectionWidth * 4 // 增加到4个屏幕宽度，增加关卡长度
     // 世界高度动态适应窗口高度，但保持最小720
     this.worldHeight = Math.max(720, window.innerHeight || 720)
     this.groundY = 680
@@ -53,6 +57,8 @@ export class GameScene extends Phaser.Scene {
     this.uiUpdateTimer = 0 // UI更新节流计时器
     this.lastHealth = 0 // 上次生命值，用于检测变化
     this.platformTextureKeys = []
+    this.trapTextureKeys = {}
+    this.trapTexturesCreated = false
     this.tutorialHints = []
     this.ambientAudioPrepared = false
     this.soundscapeCtx = null
@@ -61,6 +67,18 @@ export class GameScene extends Phaser.Scene {
     this.sessionRewards = { gold: 0, exp: 0, enemies: 0, unlockedItems: [] }
     this.pendingDropTap = false
     this.nextLevelButton = null
+    this.gapPatches = new Set() // 记录已修补的地面区间，避免重复铺路
+    // 实例级补路函数，确保调用时一定存在
+    this.forceGroundPath = (startX, endX, y) => {
+      if (!this.platforms) return
+      const step = 80
+      const scale = 2.8
+      const safeStart = Math.max(0, startX)
+      const safeEnd = Math.max(safeStart, endX)
+      for (let x = safeStart; x <= safeEnd; x += step) {
+        this.spawnForcedPlatform(x, y, scale)
+      }
+    }
     this.runState = null
     this.saveNotificationText = null // 存档提示文本
     this.weaponInstance = null
@@ -71,6 +89,10 @@ export class GameScene extends Phaser.Scene {
     this.currentGold = 0
     this.enemySpawnData = null
     this.enemySpawnData = [] // 敌人生成数据（用于复活时复用）
+    this.patchedLevelData = null
+    this.prepatchedGaps = false
+    this.debugCoordsEnabled = false
+    this.debugCoordsText = null
     // 存档点相关
     this.checkpoints = [] // 存档点数组
     this.lastActiveCheckpoint = null // 最后激活的存档点
@@ -99,6 +121,10 @@ export class GameScene extends Phaser.Scene {
     this.shieldSprite = null // 护盾特效
     this.invincibilityTimer = 0 // 无敌计时器
     this.doubleDamageCount = 0 // 双倍伤害剩余次数
+    this.levelPatcher = null // 关卡修补器
+    this.environmentDecorationsEnabled = false // 禁用平台外装饰物
+    this.deadEndZone = null // 死路豁免区（用于跳过自动填缝）
+    this.flightMode = false // 是否开启飞行
   }
 
   rebindInput() {
@@ -106,6 +132,12 @@ export class GameScene extends Phaser.Scene {
     this.spaceKey = this.input.keyboard.addKey(Phaser.Input.Keyboard.KeyCodes.SPACE)
     this.attackKey = this.input.keyboard.addKey(Phaser.Input.Keyboard.KeyCodes.J)
     this.interactKey = this.input.keyboard.addKey(Phaser.Input.Keyboard.KeyCodes.F)
+    // 添加坐标显示快捷键（C键）
+    this.coordKey = this.input.keyboard.addKey(Phaser.Input.Keyboard.KeyCodes.C)
+    // 添加检查空气墙快捷键（V键）
+    this.checkAirWallKey = this.input.keyboard.addKey(Phaser.Input.Keyboard.KeyCodes.V)
+    // 飞行模式开关（默认使用L键）
+    this.flightToggleKey = this.input.keyboard.addKey(Phaser.Input.Keyboard.KeyCodes.L)
     this.wasd = {
       left: this.input.keyboard.addKey(Phaser.Input.Keyboard.KeyCodes.A),
       right: this.input.keyboard.addKey(Phaser.Input.Keyboard.KeyCodes.D),
@@ -117,6 +149,7 @@ export class GameScene extends Phaser.Scene {
     this.altInteractKey = this.input.keyboard.addKey(Phaser.Input.Keyboard.KeyCodes.R)
     this.secondaryInteractKey = this.input.keyboard.addKey(Phaser.Input.Keyboard.KeyCodes.E)
     this.attributesKey = this.input.keyboard.addKey(Phaser.Input.Keyboard.KeyCodes.T)
+    this.debugCoordKey = this.input.keyboard.addKey(Phaser.Input.Keyboard.KeyCodes.O)
   }
 
   init(data) {
@@ -129,10 +162,14 @@ export class GameScene extends Phaser.Scene {
       accent: this.biomeConfig?.uiAccent ?? 0x6bffb4,
       text: this.biomeConfig?.uiText ?? '#ffffff'
     }
+    // 每次初始化时重新加载玩家数据，确保武器升级等数据是最新的
     this.playerData = Storage.getOrCreatePlayerData()
     // 初始化区域系统和符文系统
     this.areaSystem = new AreaSystem(this.levelId)
     this.runeSystem = new RuneSystem()
+    this.levelPatcher = new LevelPatcher(this)
+    this.patchedLevelData = data?.patchedLevelData || null
+    this.prepatchedGaps = false
     this.currentGold = this.playerData.gold || 0
     // 保存进入关卡时的初始金币和经验，用于死亡时回滚
     this.initialGold = this.playerData.gold || 0
@@ -144,6 +181,9 @@ export class GameScene extends Phaser.Scene {
   }
 
   create() {
+    // 重新加载玩家数据，确保武器升级等数据是最新的（从商店返回时）
+    this.playerData = Storage.getOrCreatePlayerData()
+    
     // 更新世界高度以适应实际窗口高度
     const gameHeight = this.scale.gameSize.height || window.innerHeight || 720
     this.worldHeight = Math.max(720, gameHeight)
@@ -202,10 +242,10 @@ export class GameScene extends Phaser.Scene {
 
     // 创建平台
     this.platforms = this.physics.add.staticGroup()
-    this.movingPlatforms = this.physics.add.group({
-      allowGravity: false,
-      immovable: true
-    })
+    // 移动平台组（重启时保持存在）
+    this.movingPlatforms = this.physics.add.group({ allowGravity: false, immovable: true })
+    this.specialPlatforms = null
+    this.traps = this.physics.add.staticGroup()
     
     // 加载设置（必须在创建提示之前）
     this.loadSettings()
@@ -239,8 +279,26 @@ export class GameScene extends Phaser.Scene {
     this.player.body.checkCollision.left = true
     this.player.body.checkCollision.right = true
     // 保存collider引用，以便在穿透平台时临时禁用
-    this.playerPlatformCollider = this.physics.add.collider(this.player, this.platforms)
-    this.physics.add.collider(this.player, this.movingPlatforms, this.handleMovingPlatformCollision, null, this)
+    // 使用回调函数过滤不可见平台，避免空气墙
+    this.playerPlatformCollider = this.physics.add.collider(
+      this.player, 
+      this.platforms,
+      null, // 碰撞回调
+      (player, platform) => {
+        // 只允许可见平台产生碰撞，删除空气墙
+        return platform.visible && platform.alpha >= 0.1
+      },
+      this
+    )
+    if (this.traps) {
+      this.playerTrapCollider = this.physics.add.overlap(
+        this.player,
+        this.traps,
+        this.handleTrapCollision,
+        null,
+        this
+      )
+    }
 
     // 敌人已在createWeapon中创建，这里不再重复创建
     // this.createEnemies()
@@ -344,8 +402,28 @@ export class GameScene extends Phaser.Scene {
     this.updateObjectiveProgressText(0, this.levelConfig.enemyCount || 10)
 
 
-    this.events.once('shutdown', this.cleanupSoundscape, this)
-    this.events.once('destroy', this.cleanupSoundscape, this)
+    // 监听场景生命周期事件，安全清理音频
+    this.events.once('shutdown', () => {
+      this.cleanupSoundscape()
+    }, this)
+    this.events.once('destroy', () => {
+      this.cleanupSoundscape()
+    }, this)
+    // 监听暂停/恢复事件，安全处理 AudioContext
+    this.events.on('pause', () => {
+      if (this.soundscapeCtx && this.soundscapeCtx.state !== 'closed') {
+        this.soundscapeCtx.suspend().catch(() => {
+          // 静默处理 suspend 失败
+        })
+      }
+    })
+    this.events.on('resume', () => {
+      if (this.soundscapeCtx && this.soundscapeCtx.state !== 'closed') {
+        this.soundscapeCtx.resume().catch(() => {
+          // 静默处理 resume 失败
+        })
+      }
+    })
   }
   
   createBackground() {
@@ -512,13 +590,17 @@ export class GameScene extends Phaser.Scene {
       // 如果处于 suspended 状态，尝试恢复（确保不是 closed 状态）
       if (this.soundscapeCtx.state === 'suspended') {
         this.soundscapeCtx.resume().catch((error) => {
-          // 如果恢复失败（可能是 closed 状态），静默处理
-          console.warn('无法恢复 AudioContext:', error)
+          // 如果恢复失败（可能是 closed 状态），静默处理，避免控制台错误
+          // console.warn('无法恢复 AudioContext:', error)
           return
         })
       } else if (this.soundscapeCtx.state === 'closed') {
-        // 如果已经关闭，无法使用
+        // 如果已经关闭，无法使用，创建新的
+        try {
+          this.soundscapeCtx = new AudioContextClass()
+        } catch (e) {
         return
+        }
       }
       if (this.soundscapeOscillators.length > 0) {
         this.updateSoundscapeVolume()
@@ -566,15 +648,17 @@ export class GameScene extends Phaser.Scene {
     }
     if (this.soundscapeCtx) {
       try {
-        // 只有在不是 closed 状态时才尝试关闭
+        // 在清理前检查状态，避免操作已关闭的 AudioContext
         if (this.soundscapeCtx.state !== 'closed') {
-          this.soundscapeCtx.close().catch(() => {
-            // 关闭失败，静默处理
+          // 只尝试 suspend，不关闭，让 Phaser 管理生命周期
+          this.soundscapeCtx.suspend().catch(() => {
+            // 如果 suspend 失败（可能已关闭），静默处理
           })
         }
       } catch (e) {
         // ignore
       }
+      // 清理引用
       this.soundscapeCtx = null
     }
     
@@ -716,6 +800,7 @@ export class GameScene extends Phaser.Scene {
   }
   
   createPlatformTextures() {
+    console.log('=== 创建平台纹理开始 ===')
     const palette = this.biomeConfig?.platform || {
       top: 0x228b22,
       soilLight: 0x8b4513,
@@ -723,6 +808,8 @@ export class GameScene extends Phaser.Scene {
       detail: 0xa0522d
     }
     const biomeId = this.biomeConfig?.id || 'default'
+    console.log(`生物群系: ${biomeId}, 调色板:`, palette)
+    
     const variants = [
       { key: 'base', accent: palette.detail },
       { key: 'accent', accent: this.biomeConfig?.decoration?.floraAccent || 0xfff07a },
@@ -731,61 +818,90 @@ export class GameScene extends Phaser.Scene {
     
     this.platformTextureKeys = variants.map((variant, index) => {
       const textureKey = `platform_${biomeId}_${variant.key}`
+      console.log(`正在处理变体 ${index}: ${variant.key}, 纹理键: ${textureKey}`)
+      
       if (!this.textures.exists(textureKey)) {
         const platformGraphics = this.add.graphics()
         const width = 100
         const height = 24
         const topHeight = 6
+        const wallThickness = 3 // 墙体厚度
         
-        // 土层
+        // 绘制平台图形
+        // 左侧墙体（深色阴影，增加立体感）
         platformGraphics.fillStyle(palette.soilDark, 1)
-        platformGraphics.fillRect(0, topHeight, width, height - topHeight)
+        platformGraphics.fillRect(0, topHeight, wallThickness, height - topHeight)
+        // 左侧墙体高光
+        platformGraphics.fillStyle(palette.soilLight, 0.3)
+        platformGraphics.fillRect(0, topHeight, 1, height - topHeight)
+        
+        // 右侧墙体（深色阴影）
+        platformGraphics.fillStyle(palette.soilDark, 1)
+        platformGraphics.fillRect(width - wallThickness, topHeight, wallThickness, height - topHeight)
+        // 右侧墙体阴影（更暗）
+        platformGraphics.fillStyle(0x000000, 0.2)
+        platformGraphics.fillRect(width - wallThickness, topHeight, 1, height - topHeight)
+        
+        // 土层主体
+        platformGraphics.fillStyle(palette.soilDark, 1)
+        platformGraphics.fillRect(wallThickness, topHeight, width - wallThickness * 2, height - topHeight)
         platformGraphics.fillStyle(palette.soilLight, 0.8)
-        for (let x = 0; x < width; x += 4) {
+        for (let x = wallThickness; x < width - wallThickness; x += 4) {
           platformGraphics.fillRect(x, topHeight + Phaser.Math.Between(0, 4), 3, 4)
         }
         
-        // 顶部草皮
+        // 顶部草皮（延伸到墙体上方）
         platformGraphics.fillStyle(palette.top, 1)
         for (let x = 0; x < width; x += 2) {
           const grassHeight = Phaser.Math.Between(3, 6)
           platformGraphics.fillRect(x, 0, 2, grassHeight)
         }
         
-        // 细节纹理
+        // 墙体顶部边缘（连接草皮和墙体）
+        platformGraphics.fillStyle(palette.soilDark, 0.8)
+        platformGraphics.fillRect(0, topHeight - 1, wallThickness, 1)
+        platformGraphics.fillRect(width - wallThickness, topHeight - 1, wallThickness, 1)
+        
+        // 细节纹理（避开墙体）
         platformGraphics.lineStyle(1, palette.detail, 0.5)
         for (let y = topHeight; y < height; y += 4) {
           platformGraphics.beginPath()
-          platformGraphics.moveTo(0, y)
-          platformGraphics.lineTo(width, y + Phaser.Math.Between(-1, 1))
+          platformGraphics.moveTo(wallThickness, y)
+          platformGraphics.lineTo(width - wallThickness, y + Phaser.Math.Between(-1, 1))
           platformGraphics.strokePath()
         }
         
-        // 额外主题装饰
+        // 额外主题装饰（避开墙体）
         if (variant.key === 'accent') {
           platformGraphics.fillStyle(variant.accent, 0.9)
-          for (let x = 10; x < width; x += 28) {
+          for (let x = 10 + wallThickness; x < width - wallThickness - 10; x += 28) {
             platformGraphics.fillTriangle(x, topHeight, x + 6, 6, x + 12, topHeight)
           }
         } else if (variant.key === 'stone') {
           platformGraphics.fillStyle(variant.accent, 0.6)
-          for (let x = 5; x < width; x += 18) {
+          for (let x = 5 + wallThickness; x < width - wallThickness - 5; x += 18) {
             platformGraphics.fillRect(x, topHeight + 6, 10, 6)
           }
         } else {
+          // Base variant decoration
           platformGraphics.fillStyle(variant.accent, 0.6)
           for (let i = 0; i < 12; i++) {
-            const dotX = Phaser.Math.Between(0, width)
+            const dotX = Phaser.Math.Between(wallThickness, width - wallThickness)
             const dotY = Phaser.Math.Between(topHeight + 4, height - 2)
             platformGraphics.fillCircle(dotX, dotY, 1.5)
           }
         }
         
         platformGraphics.generateTexture(textureKey, width, height)
+        console.log(`成功创建纹理: ${textureKey}`)
     platformGraphics.destroy()
+      } else {
+        console.log(`纹理已存在: ${textureKey}`)
       }
       return textureKey
     })
+    console.log(`平台纹理键数组:`, this.platformTextureKeys)
+    console.log('=== 创建平台纹理结束 ===')
   }
 
   getPlatformTexture(index = 0) {
@@ -808,59 +924,113 @@ export class GameScene extends Phaser.Scene {
     const platform = this.platforms.create(x, y, textureKey)
     if (!platform) return null
     
-    // 确保平台可见
+    // 立即检查：如果平台没有纹理，立即销毁（防止空气墙）
+    if (!platform.texture || !platform.texture.key) {
+      console.error(`平台缺少纹理（空气墙），立即销毁: x=${x}, y=${y}`)
+      if (platform.body) {
+        platform.body.enable = false // 先禁用碰撞体
+      }
+      platform.destroy()
+      return null
+    }
+    
+    // 强制确保平台可见（所有可行走区域都必须有墙体显示）
     platform.setVisible(true)
     platform.setAlpha(1)
+    platform.setDepth(5) // 确保在正确层级显示
     
+    // 立即检查：如果平台不可见，立即销毁（防止空气墙）
+    if (!platform.visible || platform.alpha < 0.1) {
+      console.error(`发现不可见平台（空气墙），立即销毁: x=${x}, y=${y}`)
+      if (platform.body) {
+        platform.body.enable = false // 先禁用碰撞体
+      }
+      platform.destroy()
+      return null
+    }
+    
+    // 检查平台是否在合理范围内（防止异常位置的平台）
+    // 处理y坐标为undefined的情况，设置默认值0
+    y = y || 0;
+    const worldWidth = AREA_CONFIG.AREA_WIDTH * AREA_CONFIG.TOTAL_AREAS;
+    if (x < -1000 || x > worldWidth + 1000 || y < -1000 || y > 3000) {
+      console.error(`发现位置异常的平台，立即销毁: x=${x}, y=${y}`)
+      if (platform.body) {
+        platform.body.enable = false
+      }
+      platform.destroy()
+      return null
+    }
+    
+    // 设置缩放
     platform.setScale(scaleX, scaleY)
     
-    // 确保碰撞体精确匹配平台视觉大小
-    // 平台纹理的基础宽度是100像素，高度是24像素（在createPlatformTextures中定义）
-    // 直接使用基础尺寸 * 缩放来计算显示尺寸
+    // 确保碰撞体精确匹配平台视觉大小，不能超出视觉边界
     const baseWidth = 100
     const baseHeight = 24
     const displayWidth = baseWidth * scaleX
     const displayHeight = baseHeight * scaleY
     
-    // 立即设置碰撞体大小，确保完全匹配视觉平台
-    // 使用setSize的第三个参数true来保持中心对齐
+    // 立即设置碰撞体大小
     if (platform.body && platform.body.setSize) {
       platform.body.setSize(displayWidth, displayHeight, true)
-      // 确保碰撞体位置正确（相对于平台中心）
       platform.body.setOffset(0, 0)
-      // 刷新碰撞体以应用更改
       platform.refreshBody()
       
-      // 验证：检查实际显示宽度和碰撞体宽度是否一致
-      // 注意：displayWidth在设置缩放后应该立即更新，但为了确保准确性，我们使用计算值
-      const actualDisplayWidth = platform.displayWidth
-      if (actualDisplayWidth && Math.abs(actualDisplayWidth - displayWidth) > 1) {
-        console.warn(`平台显示宽度不匹配: 计算值=${displayWidth}, Phaser显示宽度=${actualDisplayWidth}, x=${x}, scaleX=${scaleX}`)
-        // 如果Phaser的displayWidth与计算值不一致，使用Phaser的值（更准确）
-        platform.body.setSize(actualDisplayWidth, platform.displayHeight || displayHeight, true)
+      // 延迟一帧后使用实际显示尺寸（更准确）
+      this.time.delayedCall(0, () => {
+        if (!platform || !platform.active || !platform.body) return
+        
+        // 再次强制确保平台可见（防止在延迟期间变为不可见）
+        platform.setVisible(true)
+        platform.setAlpha(1)
+        
+        const actualDisplayWidth = platform.displayWidth || displayWidth
+        const actualDisplayHeight = platform.displayHeight || displayHeight
+        
+        // 碰撞体必须精确匹配视觉大小，不能超出（防止空气墙）
+        platform.body.setSize(actualDisplayWidth, actualDisplayHeight, true)
+        platform.body.setOffset(0, 0)
+        platform.refreshBody()
+        
+        // 强制验证：如果碰撞体超出视觉边界，修正它（防止空气墙）
+        if (platform.body.width > actualDisplayWidth + 1 || platform.body.height > actualDisplayHeight + 1) {
+          platform.body.setSize(actualDisplayWidth, actualDisplayHeight, true)
         platform.body.setOffset(0, 0)
         platform.refreshBody()
       }
       
-      // 最终验证碰撞体大小
-      if (Math.abs(platform.body.width - displayWidth) > 1) {
-        console.error(`碰撞体宽度不匹配: 期望=${displayWidth}, 实际=${platform.body.width}, x=${x}, scaleX=${scaleX}`)
-      }
-    }
-    
-    // 调试：检查平台是否正确创建
-    if (!platform.visible || platform.alpha < 0.1) {
-      console.warn(`平台不可见: x=${x}, y=${y}, visible=${platform.visible}, alpha=${platform.alpha}, texture=${textureKey}`)
-      platform.setVisible(true)
-      platform.setAlpha(1)
-    }
-    
-    // 确保平台有正确的纹理
-    if (!platform.texture || !platform.texture.key) {
-      console.error(`平台缺少纹理: x=${x}, y=${y}, textureKey=${textureKey}`)
-      // 如果纹理无效，销毁平台避免空气墙
+        // 最终检查：如果平台仍然不可见或缺少纹理，销毁它（防止空气墙）
+        if (!platform.visible || platform.alpha < 0.1 || !platform.texture || !platform.texture.key) {
+          console.error(`平台在延迟检查时仍不可见（空气墙），立即销毁: x=${x}, y=${y}, visible=${platform.visible}, alpha=${platform.alpha}`)
+          if (platform.body) {
+            platform.body.enable = false
+          }
+          try {
+            platform.destroy()
+          } catch (e) {
+            console.warn('销毁平台失败:', e)
+          }
+        }
+      })
+      
+      // 额外延迟检查：在下一帧再次验证（双重保险）
+      this.time.delayedCall(16, () => {
+        if (!platform || !platform.active) return
+        
+        // 如果平台仍然不可见或缺少纹理，销毁它
+        if (!platform.visible || platform.alpha < 0.1 || !platform.texture || !platform.texture.key) {
+          console.error(`平台在二次检查时仍不可见（空气墙），立即销毁: x=${x}, y=${y}`)
+          if (platform.body) {
+            platform.body.enable = false
+          }
+          try {
       platform.destroy()
-      return null
+          } catch (e) {
+            console.warn('销毁平台失败:', e)
+          }
+        }
+      })
     }
     
     // 注意：静态平台（staticGroup创建的）的body是StaticBody，
@@ -869,31 +1039,112 @@ export class GameScene extends Phaser.Scene {
     return platform
   }
 
-  spawnMovingPlatform(x, y, scaleX = 1, range = 150, speed = 60, variantIndex = 1) {
-    if (!this.movingPlatforms) return null
-    const textureKey = this.getPlatformTexture(variantIndex)
+  spawnSpecialPlatform(x, y, type, scale = 1, variantIndex = 0) {
+    // 将所有特殊平台替换为普通可走平台
+    if (!x || !y) return null
+    const platform = this.spawnPlatform(x, y, scale, 1, variantIndex)
+    if (platform) {
+      platform.setVisible(true)
+      platform.setAlpha(1)
+      platform._forcedGround = true // 标记为强制保留
+    }
+    return platform
+  }
+
+  handleSpecialPlatformCollision(player, platform) {
+    if (!player || !platform || !platform.active) return
+    if (typeof platform.handlePlayerContact === 'function' && platform.interactiveType) {
+      platform.handlePlayerContact(player)
+      return
+    }
+
+    if (platform.type === SPECIAL_PLATFORM_TYPES.BOUNCER && platform.bouncePower && player.body) {
+      player.body.setVelocityY(-Math.abs(platform.bouncePower))
+    }
+  }
+
+  toggleDebugCoords() {
+    this.debugCoordsEnabled = !this.debugCoordsEnabled
+    if (this.debugCoordsEnabled) {
+      if (this.debugCoordsText) {
+        this.debugCoordsText.setVisible(true)
+      } else {
+        this.debugCoordsText = this.add.text(0, 0, '', {
+          fontSize: '14px',
+          fontFamily: 'Courier New',
+          color: '#00ff00',
+          backgroundColor: '#001a00'
+        }).setDepth(200)
+      }
+    } else if (this.debugCoordsText) {
+      this.debugCoordsText.setVisible(false)
+    }
+  }
+
+  spawnMovingPlatform(x, y, scaleX = 1, range = 150, speed = 60, variantIndex = 1, vertical = false) {
+    console.log(`=== 尝试生成移动平台 ===`)
+    console.log(`位置: x=${x}, y=${y}, 缩放: ${scaleX}, 范围: ${range}, 速度: ${speed}, 变体索引: ${variantIndex}`)
     
-    // 确保纹理存在，如果不存在则使用默认纹理
-    if (!this.textures.exists(textureKey)) {
-      console.warn(`移动平台纹理不存在: ${textureKey}，跳过创建`)
-      // 如果纹理不存在，不创建平台，避免空气墙
+    if (!this.movingPlatforms) {
+      console.error(`移动平台组不存在!`)
       return null
     }
     
-    const platform = this.physics.add.image(x, y, textureKey)
-    if (!platform) return null
+    let textureKey = this.getPlatformTexture(variantIndex)
+    console.log(`尝试使用纹理: ${textureKey}`)
     
-    // 确保平台可见
+    // 确保纹理存在，如果不存在则使用默认纹理或创建一个简单的纹理
+    if (!this.textures.exists(textureKey)) {
+      console.warn(`移动平台纹理不存在: ${textureKey}，尝试使用默认平台纹理`)
+      textureKey = 'platform'
+      
+      // 如果默认纹理也不存在，创建一个简单的平台纹理
+      if (!this.textures.exists(textureKey)) {
+        console.warn(`默认平台纹理也不存在，创建一个简单的平台纹理`)
+        const g = this.add.graphics()
+        g.fillStyle(0x228b22, 1) // 绿色顶部
+        g.fillRect(0, 0, 100, 6)
+        g.fillStyle(0x8b4513, 1) // 棕色主体
+        g.fillRect(0, 6, 100, 18)
+        g.generateTexture(textureKey, 100, 24)
+        g.destroy()
+      }
+    }
+    
+    const platform = this.physics.add.image(x, y, textureKey)
+    if (!platform) {
+      console.error(`创建移动平台失败!`)
+      return null
+    }
+    console.log(`成功创建移动平台对象`)
+    
+    // 强制确保移动平台可见（所有可行走区域都必须有墙体显示）
     platform.setVisible(true)
     platform.setAlpha(1)
+    platform.setDepth(5) // 确保在正确层级显示
+    console.log(`设置平台可见性和深度`)
     
     platform.setScale(scaleX, 1)
     platform.setImmovable(true)
     platform.body.allowGravity = false
+    
+    // 支持垂直和水平移动
+    if (vertical) {
+      // 垂直移动：上下移动
+      platform.body.setVelocityY(speed)
+      platform.minY = y - range
+      platform.maxY = y + range
+      platform.isVertical = true
+    } else {
+      // 水平移动：左右移动
     platform.body.setVelocityX(speed)
     platform.minX = x - range
     platform.maxX = x + range
+      platform.isVertical = false
+    }
+    
     platform.variantIndex = variantIndex
+    console.log(`设置平台物理属性和移动参数`)
     
     // 确保碰撞体精确匹配平台视觉大小
     // 平台纹理的基础宽度是100像素，高度是24像素
@@ -924,14 +1175,46 @@ export class GameScene extends Phaser.Scene {
       }
     })
     
-    // 调试：检查移动平台是否正确创建
+    // 立即检查：如果移动平台没有纹理，立即销毁（防止空气墙）
+    if (!platform.texture || !platform.texture.key) {
+      console.error(`移动平台缺少纹理（空气墙），立即销毁: x=${x}, y=${y}`)
+      if (platform.body) {
+        platform.body.enable = false // 先禁用碰撞体
+      }
+      platform.destroy()
+      return null
+    } else {
+      console.log(`平台纹理验证通过: ${platform.texture.key}`)
+    }
+    
+    // 立即检查：如果移动平台不可见，立即销毁（防止空气墙）
     if (!platform.visible || platform.alpha < 0.1) {
-      console.warn(`移动平台不可见: x=${x}, y=${y}, visible=${platform.visible}, alpha=${platform.alpha}`)
-      platform.setVisible(true)
-      platform.setAlpha(1)
+      console.error(`发现不可见移动平台（空气墙），立即销毁: x=${x}, y=${y}`)
+      if (platform.body) {
+        platform.body.enable = false // 先禁用碰撞体
+      }
+      platform.destroy()
+      return null
+    } else {
+      console.log(`平台可见性验证通过: visible=${platform.visible}, alpha=${platform.alpha}`)
+    }
+    
+    // 检查移动平台是否在合理范围内（防止异常位置的平台）
+    // 处理y坐标为undefined的情况，设置默认值0
+    y = y || 0;
+    const worldWidth = AREA_CONFIG.AREA_WIDTH * AREA_CONFIG.TOTAL_AREAS;
+    if (x < -1000 || x > worldWidth + 1000 || y < -1000 || y > 3000) {
+      console.error(`发现位置异常的移动平台，立即销毁: x=${x}, y=${y}`)
+      if (platform.body) {
+        platform.body.enable = false
+      }
+      platform.destroy()
+      return null
     }
     
     this.movingPlatforms.add(platform)
+    console.log(`移动平台已添加到组中`)
+    console.log(`=== 移动平台生成完成 ===`)
     return platform
   }
 
@@ -940,6 +1223,386 @@ export class GameScene extends Phaser.Scene {
     if (player.body.touching.down) {
       player.body.velocity.x += platform.body.velocity.x * 0.1
     }
+  }
+
+  createTrapTextures() {
+    if (this.trapTexturesCreated) return
+    this.trapTextureKeys = this.trapTextureKeys || {}
+    
+    if (!this.textures.exists('trap_spike')) {
+      const g = this.add.graphics()
+      // 白色钢材质地刺 - 更大更明显的设计
+      const width = 48  // 增大宽度，更明显
+      const height = 32 // 增大高度，更突出
+      
+      // 高对比度白色钢材质配色
+      const steelBase = 0xf0f0f0  // 更亮的基色
+      const steelMid = 0xffffff   // 纯白色（主色）
+      const steelDark = 0x606060  // 更深的阴影（增加对比度）
+      const steelOutline = 0x000000 // 黑色轮廓（更明显）
+      const steelHighlight = 0xffffff // 白色高光
+      const steelGlow = 0xcccccc  // 边缘发光效果
+
+      // 底座（紧贴地面，更明显）
+      g.fillStyle(steelDark, 1)
+      g.fillRect(0, height - 4, width, 4)
+      g.lineStyle(2, steelOutline, 1)  // 更粗的轮廓
+      g.strokeRect(0, height - 4, width, 4)
+
+      // 画多根尖刺，使用钢材质，像素艺术风格
+      const spikes = 5  // 增加尖刺数量，更密集
+      const spikeWidth = width / spikes
+      for (let i = 0; i < spikes; i++) {
+        const left = i * spikeWidth + 2
+        const right = (i + 1) * spikeWidth - 2
+        const mid = (left + right) / 2
+        
+        // 主尖刺（白色钢材质，更粗）
+        g.fillStyle(steelMid, 1)
+        g.beginPath()
+        g.moveTo(left, height - 4)
+        g.lineTo(right, height - 4)
+        g.lineTo(mid, 2) // 尖刺顶部
+        g.closePath()
+        g.fillPath()
+        
+        // 添加粗轮廓（黑色，更明显）
+        g.lineStyle(2, steelOutline, 1)
+        g.beginPath()
+        g.moveTo(left, height - 4)
+        g.lineTo(mid, 2)
+        g.lineTo(right, height - 4)
+        g.closePath()
+        g.strokePath()
+
+        // 左侧阴影（深灰色，增加立体感）
+        g.fillStyle(steelDark, 0.8)
+        g.beginPath()
+        g.moveTo(left, height - 4)
+        g.lineTo(mid, 2)
+        g.lineTo(mid, height - 4)
+        g.closePath()
+        g.fillPath()
+
+        // 右侧高光（白色，增加光泽）
+        g.fillStyle(steelHighlight, 1.0)
+        g.beginPath()
+        g.moveTo(mid, 2)
+        g.lineTo(right, height - 4)
+        g.lineTo(mid, height - 4)
+        g.closePath()
+        g.fillPath()
+        
+        // 顶部高光点（增加金属质感）
+        g.fillStyle(steelGlow, 0.9)
+        g.fillCircle(mid, 3, 3)
+      }
+
+      g.generateTexture('trap_spike', 48, 36)  // 更大：宽度48，高度36
+      g.destroy()
+    }
+    
+    if (!this.textures.exists('trap_flame')) {
+      const g = this.add.graphics()
+      // 警告灯/警报器：更大更明显的像素艺术设计
+      const width = 40  // 增大宽度
+      const height = 64 // 增大高度
+      const baseX = 4
+      const baseY = 0
+      
+      // 高对比度蓝色配色（警告灯风格）
+      const baseColor = 0x1a3a5c      // 深蓝色底座
+      const mainColor = 0x4a90e2      // 亮蓝色主色
+      const glowColor = 0x87ceeb      // 发光蓝色
+      const highlightColor = 0xffffff // 白色高光
+      const outlineColor = 0x000000   // 黑色轮廓
+      const darkBlue = 0x0d1f33       // 更深蓝色
+
+      // 底座（更大，紧贴地面）
+      g.fillStyle(baseColor, 1)
+      g.fillRoundedRect(baseX, baseY + height - 8, width, 8, 3)
+      g.lineStyle(2, outlineColor, 1)
+      g.strokeRoundedRect(baseX, baseY + height - 8, width, 8, 3)
+      
+      // 底座阴影
+      g.fillStyle(darkBlue, 0.6)
+      g.fillRect(baseX, baseY + height - 8, width, 2)
+
+      // 主警告灯体（梯形/锥形，像素艺术风格）
+      g.fillStyle(mainColor, 1)
+      g.beginPath()
+      g.moveTo(baseX + 4, baseY + height - 8)
+      g.lineTo(baseX + width - 4, baseY + height - 8)
+      g.lineTo(baseX + width - 8, baseY + 6)
+      g.lineTo(baseX + 8, baseY + 6)
+      g.closePath()
+      g.fillPath()
+      
+      // 粗轮廓
+      g.lineStyle(2, outlineColor, 1)
+      g.beginPath()
+      g.moveTo(baseX + 4, baseY + height - 8)
+      g.lineTo(baseX + width - 4, baseY + height - 8)
+      g.lineTo(baseX + width - 8, baseY + 6)
+      g.lineTo(baseX + 8, baseY + 6)
+      g.closePath()
+      g.strokePath()
+      
+      // 左侧阴影（深蓝色）
+      g.fillStyle(darkBlue, 0.7)
+      g.beginPath()
+      g.moveTo(baseX + 4, baseY + height - 8)
+      g.lineTo(baseX + 8, baseY + 6)
+      g.lineTo(baseX + width / 2, baseY + height / 2)
+      g.lineTo(baseX + 4, baseY + height - 8)
+      g.closePath()
+      g.fillPath()
+
+      // 中心发光条纹（垂直，表示光源，更宽）
+      g.fillStyle(highlightColor, 0.95)
+      g.fillRect(baseX + width / 2 - 3, baseY + 6, 6, height - 14)
+      
+      // 发光效果（半透明蓝色，更明显）
+      g.fillStyle(glowColor, 0.7)
+      g.fillRect(baseX + width / 2 - 4, baseY + 6, 8, height - 14)
+      
+      // 顶部高光点（更大）
+      g.fillStyle(highlightColor, 1)
+      g.fillCircle(baseX + width / 2, baseY + 8, 4)
+      
+      // 底部高光（增加立体感）
+      g.fillStyle(glowColor, 0.5)
+      g.fillRect(baseX + 6, baseY + height - 10, width - 12, 4)
+
+      g.generateTexture('trap_flame', 48, 72)  // 更大：宽度48，高度72
+      g.destroy()
+    }
+    
+    this.trapTextureKeys.spike = 'trap_spike'
+    this.trapTextureKeys.flame = 'trap_flame'
+    this.trapTexturesCreated = true
+  }
+
+  spawnTrap(config = {}) {
+    if (!this.traps || !config.x || !config.y) return null
+    this.createTrapTextures()
+    const type = config.type || 'spike'
+    const textureKey = this.trapTextureKeys[type] || this.trapTextureKeys.spike
+    const trap = this.traps.create(config.x, config.y, textureKey)
+    if (!trap) return null
+
+    trap.setOrigin(0.5, 1)
+    trap.setDepth(6)
+    if (config.width) {
+      trap.displayWidth = config.width
+    }
+    if (config.height) {
+      trap.displayHeight = config.height
+    }
+    if (trap.refreshBody) {
+      trap.refreshBody()
+    }
+
+    // 将陷阱对齐到连续平台上的合适位置，需要跳跃才能通过
+    const staticPlatforms = this.getStaticPlatforms()
+    let bestPlatform = null
+    let bestDist = Number.POSITIVE_INFINITY
+    let bestX = config.x
+    
+    staticPlatforms.forEach(p => {
+      const bounds = this.getPlatformBounds(p)
+      if (!bounds) return
+      
+      // 检查是否在平台X范围内（允许一定容差）
+      const withinX = config.x >= bounds.left - 20 && config.x <= bounds.right + 20
+      if (!withinX) return
+      
+      // 检查平台是否足够宽（连续平台），确保陷阱不会太大
+      const platformWidth = bounds.right - bounds.left
+      if (platformWidth < 80) return // 平台太窄，不适合放置陷阱
+      
+      // 地刺(spike)只允许在地面平台或连续平台，火焰(flame)可以在所有平台
+      if (type === 'spike') {
+        const dyGround = Math.abs(p.y - this.groundY)
+        // 地刺可以在地面平台或接近地面的连续平台（允许一定高度差）
+        if (dyGround > 50) return // 地刺不在太高的平台上
+      }
+      
+      // 检查是否在出生点附近（x < 200），避免在出生点生成陷阱
+      if (bounds.left < 200) {
+        // 如果平台在出生点附近，跳过这个平台
+        return
+      }
+      
+      // 计算最佳X位置：在平台中间偏左或偏右，留出跳跃空间
+      const trapWidth = config.width || (type === 'spike' ? 48 : 48)
+      const margin = 50 // 左右留出空间，需要跳跃才能通过
+      let candidateX = config.x
+      
+      // 确保陷阱不会超出平台边界
+      if (candidateX < bounds.left + margin) {
+        candidateX = bounds.left + margin + trapWidth / 2
+      } else if (candidateX > bounds.right - margin) {
+        candidateX = bounds.right - margin - trapWidth / 2
+      }
+      
+      // 确保陷阱在平台中间区域（不在边缘）
+      const platformCenter = (bounds.left + bounds.right) / 2
+      const distanceFromCenter = Math.abs(candidateX - platformCenter)
+      const maxDistanceFromCenter = platformWidth * 0.3 // 在平台中间60%区域内
+      
+      if (distanceFromCenter > maxDistanceFromCenter) {
+        // 调整到平台中间区域
+        candidateX = platformCenter + (candidateX > platformCenter ? 1 : -1) * maxDistanceFromCenter * 0.8
+      }
+      
+      // 再次检查：确保陷阱不在出生点附近（x < 200）
+      if (candidateX < 200) {
+        return // 跳过这个平台
+      }
+      
+      const dy = Math.abs(p.y - config.y)
+      if (dy < bestDist) {
+        bestDist = dy
+        bestPlatform = p
+        bestX = candidateX
+      }
+    })
+
+    if (bestPlatform) {
+      const bounds = this.getPlatformBounds(bestPlatform)
+      if (bounds) {
+        // 精确计算平台表面Y坐标，确保地刺紧贴平台（origin为0.5,1，所以y就是底部位置）
+        const surfaceY = bounds.top
+        // 直接设置陷阱Y坐标为平台表面，确保紧贴地面
+        trap.y = surfaceY
+        
+        // 使用计算得到的最佳X位置
+        trap.x = bestX
+        
+        // 确保陷阱不在出生点附近（x < 200）
+        if (trap.x < 200) {
+          console.warn('陷阱位置在出生点附近，销毁陷阱:', trap.x)
+          trap.destroy()
+          return null
+        }
+        
+        // 确保陷阱的x坐标在平台范围内（再次检查）
+        const trapWidth = trap.displayWidth || (type === 'spike' ? 48 : 48)
+        if (trap.x < bounds.left + trapWidth / 2) {
+          trap.x = bounds.left + trapWidth / 2 + 20
+        } else if (trap.x > bounds.right - trapWidth / 2) {
+          trap.x = bounds.right - trapWidth / 2 - 20
+        }
+        
+        // 再次检查出生点
+        if (trap.x < 200) {
+          trap.destroy()
+          return null
+        }
+        
+        // 更新物理体位置，确保紧贴地面
+        if (trap.body) {
+          // 根据陷阱类型设置不同的高度（使用更大的大小）
+          const trapHeight = type === 'flame' ? (trap.displayHeight || 64) : (trap.displayHeight || 32)
+          const finalTrapWidth = trap.displayWidth || (type === 'spike' ? 48 : 48)
+          // 物理体的Y坐标应该是陷阱底部（因为origin是0.5,1）
+          trap.body.y = surfaceY - trapHeight
+          trap.body.x = trap.x - trapWidth / 2
+          trap.body.setSize(trapWidth, trapHeight)
+          trap.body.updateFromGameObject()
+        }
+        
+        if (trap.refreshBody) {
+          trap.refreshBody()
+        }
+        
+        // 验证陷阱是否真的在平台上
+        const trapBottomY = trap.y
+        const platformTopY = bounds.top
+        if (Math.abs(trapBottomY - platformTopY) > 2) {
+          console.warn(`陷阱位置不准确，调整: trap.y=${trapBottomY}, platformTop=${platformTopY}`)
+          trap.y = platformTopY
+          if (trap.body) {
+            const trapHeight = type === 'flame' ? (trap.displayHeight || 64) : (trap.displayHeight || 32)
+            const finalTrapWidth = trap.displayWidth || (type === 'spike' ? 48 : 48)
+            trap.body.y = platformTopY - trapHeight
+            trap.body.setSize(finalTrapWidth, trapHeight)
+            trap.body.updateFromGameObject()
+          }
+        }
+      }
+    } else {
+      // 找不到合适的平台，避免悬空障碍，直接销毁
+      console.warn('未找到可放置陷阱的平台，销毁陷阱:', config)
+      trap.destroy()
+      return null
+    }
+    trap.damage = config.damage || (type === 'flame' ? 30 : 18)
+    trap.trapType = type
+    trap.lastDamageTime = 0  // 上次造成伤害的时间
+    trap.damageCooldown = type === 'flame' ? 800 : 1000  // 伤害冷却时间（毫秒）
+    
+    if (type === 'flame') {
+      trap.setAlpha(0.95)
+      // 闪烁动画，让警告灯更明显
+      this.tweens.add({
+        targets: trap,
+        alpha: { from: 0.7, to: 1.0 },
+        duration: 600,
+        yoyo: true,
+        repeat: -1,
+        ease: 'Sine.easeInOut'
+      })
+      // 轻微缩放动画
+      this.tweens.add({
+        targets: trap,
+        scaleY: { from: 0.98, to: 1.02 },
+        duration: 500,
+        yoyo: true,
+        repeat: -1,
+        ease: 'Sine.easeInOut'
+      })
+    }
+    
+    return trap
+  }
+
+  handleTrapCollision(player, trap) {
+    if (!player || !trap || !player.active || this.gameOver) return
+    
+    // 间断性伤害：检查冷却时间
+    const currentTime = this.time.now
+    if (trap.lastDamageTime && (currentTime - trap.lastDamageTime) < trap.damageCooldown) {
+      // 还在冷却中，不造成伤害
+      return
+    }
+    
+    // 造成伤害并更新冷却时间
+    const actualDamage = player.takeDamage(trap.damage || 15)
+    if (actualDamage > 0) {
+      trap.lastDamageTime = currentTime  // 记录伤害时间
+      
+      if (player.body) {
+        player.body.velocity.y = -220
+      }
+      this.createTrapHitEffect(trap)
+    }
+  }
+
+  createTrapHitEffect(trap) {
+    if (!trap || !this.add) return
+    const color = trap.trapType === 'flame' ? 0xffa931 : 0xe74c3c
+    const circle = this.add.circle(trap.x, trap.y - 16, 12, color, 0.8)
+    circle.setDepth(20)
+    this.tweens.add({
+      targets: circle,
+      radius: 40,
+      alpha: 0,
+      duration: 300,
+      ease: 'Power2',
+      onComplete: () => circle.destroy()
+    })
   }
 
   createLevelLayout() {
@@ -954,18 +1617,22 @@ export class GameScene extends Phaser.Scene {
     // 根据关卡ID创建不同的布局
     const levelId = this.levelId || 1
     
-    let sections = []
-    
-    if (levelId === 1) {
-      // 关卡1：起始之地 - 简单连续平台，少量跳跃点
-      sections = this.createLevel1Layout(screenWidth, groundY, midY, topY)
-    } else if (levelId === 2) {
-      // 关卡2：森林深处 - 更多移动平台，中等难度
-      sections = this.createLevel2Layout(screenWidth, groundY, midY, topY)
-    } else {
-      // 关卡3：黑暗洞穴 - 复杂多层结构，更多挑战
-      sections = this.createLevel3Layout(screenWidth, groundY, midY, topY)
+    if (this.traps) {
+      this.traps.clear(true, true)
     }
+
+    // 使用稳定可达的安全布局，每个关卡风格不同但保证全程有路
+    const sections = this.createSafeLayout(levelId, groundY, midY, topY)
+
+    const layerHeights = { ground: groundY, mid: midY, top: topY }
+    let processedLevelData = this.patchedLevelData
+    if (!processedLevelData) {
+      const blueprint = this.buildStaticLevelData(sections, layerHeights)
+      if (blueprint.staticPlatforms.length > 0) {
+        processedLevelData = preprocessLevelData(blueprint, resolveLevelType(this.levelId), this.levelId)
+      }
+    }
+    this.patchedLevelData = processedLevelData
 
     sections.forEach(section => {
       const variantBase = section.variant % this.platformTextureKeys.length
@@ -1016,23 +1683,1018 @@ export class GameScene extends Phaser.Scene {
       spawnLayer(section.mid, midY, 5)
       spawnLayer(section.top, topY, 9)
 
-      section.movers?.forEach((mp, index) => {
-        const targetY = mp.layer === 'top' ? topY : midY
-        this.spawnMovingPlatform(
-          mp.x,
-          targetY,
-          mp.scale || 1.5,
-          mp.range || 160,
-          mp.speed || 60,
-          (variantBase + index) % this.platformTextureKeys.length
-        )
-      })
+      // 已禁用移动平台/特殊平台/陷阱，专注主路
 
-      this.addEnvironmentDecorations(section.range[0], section.range[1], section.variant)
+      if (this.environmentDecorationsEnabled) {
+        this.addEnvironmentDecorations(section.range[0], section.range[1], section.variant)
+      }
+    })
+
+    // 兜底：再铺一条连续的地面带，确保从起点到传送门全程有路
+    const safetyScale = 2.8
+    const safetyWidth = 100 * safetyScale
+    const safetyStep = Math.max(80, safetyWidth * 0.6) // 有重叠
+    for (let x = 120; x < this.worldWidth - 80; x += safetyStep) {
+      this.spawnPlatform(x, groundY, safetyScale, 1, 0)
+    }
+    // 额外加密终点前 1400px，确保接近传送门绝无断路
+    const approachEnd = this.worldWidth - 200
+    for (let x = Math.max(120, approachEnd - 1400); x < approachEnd - 40; x += Math.max(60, safetyStep * 0.6)) {
+      this.spawnPlatform(x, groundY, safetyScale, 1, 0)
+    }
+
+    if (processedLevelData?.interactiveObjects?.length) {
+      this.applyInteractiveObjects(processedLevelData.interactiveObjects, layerHeights)
+      this.prepatchedGaps = !!(processedLevelData.gapAnnotations?.length)
+    }
+    
+    // 使用LevelPatcher进行智能关卡修补
+    if (this.levelPatcher && this.platforms) {
+      const staticPlatforms = this.platforms.getChildren ? this.platforms.getChildren() : []
+      this.levelPatcher.patchLevelData(this.levelConfig, staticPlatforms)
+    }
+
+    // 强制补路：从 x=3000 一直铺到传送门位置（worldWidth 左侧），确保每关都有主路（地面/中层/顶层）
+    this.createForcedMainPaths(3000, this.worldWidth - 40)
+    
+    // 关卡创建完成后，清理所有不可见平台（删除空气墙）
+    this.cleanupInvisiblePlatforms()
+    
+    // 延迟清理空气墙，确保所有平台都已创建
+    this.time.delayedCall(200, () => {
+      // 检查并清理已知的空气墙位置 (813, 464) - 使用强制清理
+      this.forceRemoveCollidersAt(813, 464, 60)
+      
+      // 全面清理所有不可见或无效的碰撞体
+      this.cleanupAllAirWalls()
     })
   }
+
+  /**
+   * 安全版关卡布局：六个关卡各具风格，但全程连续可达
+   * - ground 层始终贯通
+   * - mid/top 作为附加玩法，不影响主路径
+   */
+  createSafeLayout(levelId, groundY, midY, topY) {
+    const worldEnd = this.worldWidth
+    const variant = (levelId - 1) % Math.max(1, this.platformTextureKeys.length)
+
+    // 连续地面主路（确保无缝）
+    const makeGroundStrip = (baseScale = 2.8, overlapRatio = 0.6, offset = 80) => {
+      const segments = []
+      const baseWidth = 100 * baseScale
+      const step = baseWidth * overlapRatio // 重叠，确保无缝
+      for (let x = offset; x < worldEnd - offset; x += step) {
+        segments.push({ x, scale: baseScale })
+      }
+      // 确保终点覆盖
+      const rightMost = segments.length ? segments[segments.length - 1].x + baseWidth / 2 : 0
+      if (rightMost < worldEnd - 40) {
+        segments.push({ x: worldEnd - 40 - baseWidth / 2, scale: baseScale })
+      }
+      return segments
+    }
+
+    // 辅助层：不连续，但提供额外玩法。保持简单静态平台。
+    const makeStrip = (spacing = 220, baseScale = 1.8, jitter = 0.15, offset = 160) => {
+      const segments = []
+      for (let x = offset; x < worldEnd - offset; x += spacing) {
+        const jittered = baseScale + Phaser.Math.FloatBetween(-jitter, jitter)
+        const scale = Math.max(1.2, jittered)
+        segments.push({ x, scale })
+      }
+      return segments
+    }
+
+    const groundStrip = makeGroundStrip()
+    const midStrip = makeStrip(240, 1.8, 0.18, 200)
+    const topStrip = makeStrip(320, 1.6, 0.18, 320)
+
+    return [{
+      range: [0, worldEnd],
+      variant,
+      ground: groundStrip,
+      mid: midStrip,
+      top: topStrip,
+      traps: [], // 不生成陷阱
+      movers: [], // 不生成移动平台
+      special: [] // 不生成特殊平台
+    }]
+  }
+
+  /**
+   * 在末段构建高空死路 + 唯一水平移动平台的逃生方案
+   *  - 顶层孤立平台（不可回头）
+   *  - 右侧仅有一条水平移动平台往返
+   *  - 设置死路豁免区，避免自动填缝破坏设计
+   */
+  ensureDeadEndEscape(sections, layerHeights) {
+    // 已禁用死路设计，保持默认布局
+    return
+  }
+
+  ensurePortalReachable(portalX, portalY) {
+    if (!this.platforms) return
+    const baseWidth = 100
+    const layerYs = {
+      ground: this.groundY,
+      mid: this.groundY - 180,
+      top: this.groundY - 330
+    }
+    const layerScales = { ground: 2.0, mid: 1.8, top: 1.6 }
+    const layerGap = 30 // 三层道路之间的最小间隔
+    const approachStart = Math.max(0, portalX - (this.sectionWidth || 1280))
+    const approachEnd = portalX - 120 // 保留传送门前的视觉空间
+
+    const classifyLayer = y => {
+      if (Math.abs(y - layerYs.ground) <= 40) return 'ground'
+      if (Math.abs(y - layerYs.mid) <= 40) return 'mid'
+      if (Math.abs(y - layerYs.top) <= 40) return 'top'
+      return null
+    }
+
+    const staticPlatforms = this.getStaticPlatforms()
+      .filter(p => p && p.visible && p.alpha >= 0.1 && p.x < portalX)
+    const movingPlatforms = this.movingPlatforms?.getChildren
+      ? this.movingPlatforms.getChildren().filter(p => p && p.visible && p.alpha >= 0.1 && p.x < portalX)
+      : []
+    const platforms = [...staticPlatforms, ...movingPlatforms].sort((a, b) => a.x - b.x)
+
+    // 记录每一层在可行走区域内的最右边界
+    const layerLastRight = {
+      ground: approachStart - layerGap,
+      mid: approachStart - layerGap,
+      top: approachStart - layerGap
+    }
+
+    const hasAnyApproachPlatform = {
+      ground: false,
+      mid: false,
+      top: false
+    }
+
+    platforms.forEach(p => {
+      const layer = classifyLayer(p.y)
+      if (!layer) return
+      const bounds = this.getPlatformBounds(p)
+      const right = bounds?.right ?? (p.x + (p.displayWidth || 100) / 2)
+      if (right < approachEnd) {
+        layerLastRight[layer] = Math.max(layerLastRight[layer], right)
+        hasAnyApproachPlatform[layer] = true
+      }
+    })
+
+    // 兜底：如果某层在接近终点区域完全没有平台，直接从approachStart开始铺一条连续路
+    Object.entries(layerYs).forEach(([layer, y]) => {
+      if (hasAnyApproachPlatform[layer]) return
+      const scale = layerScales[layer] || 1.6
+      const segmentWidth = baseWidth * scale
+      let nextLeft = approachStart
+      while (nextLeft + segmentWidth / 2 < approachEnd) {
+        const centerX = nextLeft + segmentWidth / 2
+        this.spawnPlatform(centerX, y, scale, 1, 0)
+        nextLeft += segmentWidth + layerGap
+      }
+      layerLastRight[layer] = approachEnd - layerGap // 标记为已铺路，避免后续重复
+    })
+
+    // 为三层补齐通往传送门的道路
+    Object.entries(layerYs).forEach(([layer, y]) => {
+      const scale = layerScales[layer] || 1.6
+      const segmentWidth = baseWidth * scale
+      let nextLeft = Math.max(approachStart, layerLastRight[layer] + layerGap)
+
+      while (nextLeft + segmentWidth / 2 < approachEnd) {
+        const centerX = nextLeft + segmentWidth / 2
+        this.spawnPlatform(centerX, y, scale, 1, 0)
+        nextLeft += segmentWidth + layerGap
+      }
+    })
+  }
+
+  trimAfterPortal(portalX) {
+    // 保留静态平台，避免靠近传送门时主路被删掉
+    const cutoff = portalX + 20
+    if (this.enemies) {
+      this.enemies = this.enemies.filter(e => {
+        if (e && e.active && e.x > cutoff) {
+          e.destroy()
+          return false
+        }
+        return true
+      })
+    }
+    if (this.traps) {
+      const allTraps = this.traps.getChildren ? this.traps.getChildren() : []
+      allTraps.forEach(t => {
+        if (t && t.x > cutoff) {
+          t.destroy()
+        }
+      })
+    }
+  }
+
+  buildStaticLevelData(sections, layerHeights) {
+    const staticPlatforms = []
+    const baseWidth = 100
+    const baseHeight = 24
+    const layers = [
+      { key: 'ground', y: layerHeights.ground },
+      { key: 'mid', y: layerHeights.mid },
+      { key: 'top', y: layerHeights.top }
+    ]
+
+    sections.forEach((section, sectionIndex) => {
+      layers.forEach(layer => {
+        const configs = section[layer.key]
+        if (!configs || configs.length === 0) return
+
+        configs.forEach((cfg, platformIndex) => {
+          const scale = cfg.scale || (layer.key === 'ground' ? 1.5 : 1.8)
+          staticPlatforms.push({
+            id: `${layer.key}-${sectionIndex}-${platformIndex}`,
+            x: cfg.x,
+            y: layer.y,
+            width: baseWidth * scale,
+            height: baseHeight,
+            layer: layer.key
+          })
+        })
+      })
+    })
+
+    return {
+      staticPlatforms,
+      interactiveObjects: []
+    }
+  }
+
+  applyInteractiveObjects(objects, layerHeights) {
+    if (!objects || objects.length === 0) return
+    const defaultY = layerHeights.mid ?? layerHeights.ground ?? this.groundY
+
+    objects.forEach(obj => {
+      const targetY = obj.y ?? layerHeights[obj.layer] ?? defaultY
+      if (obj.type === 'BridgingPlatform') {
+        // 直接生成超宽静态平台桥接间隙
+        this.spawnPlatform(
+          obj.x,
+          targetY,
+          obj.scale || Math.max(1, (obj.width || 100) / 100),
+          1,
+          obj.variant ?? 3
+        )
+      }
+    })
+  }
+
+  spawnBouncerObject(config) {
+    if (!this.specialPlatforms) return null
+    const bouncer = new Bouncer(this, config.x, config.y, config)
+    this.specialPlatforms.add(bouncer)
+    return bouncer
+  }
+
+  spawnFragileBlockObject(config) {
+    if (!this.specialPlatforms) return null
+    const fragile = new FragileBlock(this, config.x, config.y, config)
+    this.specialPlatforms.add(fragile)
+    return fragile
+  }
+
+  spawnBlinkingPlatformObject(config) {
+    if (!this.specialPlatforms) return null
+    const blinkingPlatform = new BlinkingPlatform(this, config.x, config.y, config)
+    this.specialPlatforms.add(blinkingPlatform)
+    return blinkingPlatform
+  }
+
+  spawnMovingPlatformFromData(config) {
+    const path = config.path || {}
+    const from = Number.isFinite(path.from) ? path.from : config.x - 60
+    const to = Number.isFinite(path.to) ? path.to : config.x + 60
+    const centerX = (from + to) / 2
+    const range = Math.max(60, Math.abs(to - from) / 2)
+    const scaleX = (config.width || 80) / 100
+    const speed = config.speed || 120
+    this.spawnMovingPlatform(centerX, config.y, scaleX, range, speed, 2, false)
+  }
   
-  // 关卡1布局：简单连续平台
+  // 清理所有不可见平台，防止空气墙
+  setFlightMode(enabled) {
+    this.flightMode = enabled
+    if (this.player?.body) {
+      this.player.body.setAllowGravity(!enabled)
+      if (enabled) {
+        this.player.body.setVelocityY(0)
+      }
+    }
+    console.log(`[GameScene] 飞行模式: ${enabled ? '开启' : '关闭'}`)
+  }
+
+  cleanupInvisiblePlatforms() {
+    if (!this.platforms) return
+    
+    // 获取所有平台，包括不可见的（不进行过滤）
+    const allPlatforms = this.platforms.getChildren ? this.platforms.getChildren() : []
+    let removedCount = 0
+    
+    allPlatforms.forEach(platform => {
+      if (!platform) return
+      if (platform._forcedGround) return // 保留强制补路的平台
+      
+      // 检查平台是否不可见或缺少纹理
+      const isInvisible = !platform.visible || platform.alpha < 0.1
+      const hasNoTexture = !platform.texture || !platform.texture.key
+      
+      // 也检查平台是否有有效的物理体但不可见（这是空气墙的特征）
+      const hasInvisibleBody = platform.body && platform.body.enable && (isInvisible || hasNoTexture)
+      
+      if (isInvisible || hasNoTexture || hasInvisibleBody) {
+        const bounds = this.getPlatformBounds(platform)
+        console.warn(`发现空气墙，正在删除: x=${Math.round(platform.x)}, y=${Math.round(platform.y)}, visible=${platform.visible}, alpha=${platform.alpha}, body.enable=${platform.body?.enable}, 范围=[${bounds?.left}, ${bounds?.right}], [${bounds?.top}, ${bounds?.bottom}]`)
+        if (platform.body) {
+          platform.body.enable = false // 先禁用碰撞体
+        }
+        try {
+          platform.destroy()
+        } catch (e) {
+          console.warn('销毁平台时出错:', e)
+        }
+        removedCount++
+      }
+    })
+    
+    // 同样清理移动平台（不进行过滤）
+    if (this.movingPlatforms) {
+      const allMovingPlatforms = this.movingPlatforms.getChildren ? this.movingPlatforms.getChildren() : []
+      allMovingPlatforms.forEach(platform => {
+        if (!platform) return
+        if (platform._forcedGround) return // 保留强制补路的移动平台（理论上不会有）
+        
+        const isInvisible = !platform.visible || platform.alpha < 0.1
+        const hasNoTexture = !platform.texture || !platform.texture.key
+        const hasInvisibleBody = platform.body && platform.body.enable && (isInvisible || hasNoTexture)
+        
+        if (isInvisible || hasNoTexture || hasInvisibleBody) {
+          const bounds = this.getPlatformBounds(platform)
+          console.warn(`发现不可见移动平台（空气墙），正在删除: x=${Math.round(platform.x)}, y=${Math.round(platform.y)}, 范围=[${bounds?.left}, ${bounds?.right}], [${bounds?.top}, ${bounds?.bottom}]`)
+          if (platform.body) {
+            platform.body.enable = false
+          }
+          try {
+            platform.destroy()
+          } catch (e) {
+            console.warn('销毁移动平台时出错:', e)
+          }
+          removedCount++
+        }
+      })
+    }
+    
+    if (removedCount > 0) {
+      console.log(`已清理 ${removedCount} 个空气墙`)
+    }
+  }
+  
+  // 强制清理指定位置的所有碰撞体（包括残留的）
+  forceRemoveCollidersAt(x, y, tolerance = 50) {
+    console.log(`=== 强制清理位置 (${x}, ${y}) 的所有碰撞体 ===`)
+    let removedCount = 0
+    
+    // 检查所有静态平台（包括不可见的）
+    if (this.platforms) {
+      const allPlatforms = this.platforms.getChildren ? this.platforms.getChildren() : []
+      console.log(`检查 ${allPlatforms.length} 个静态平台（包括不可见的）...`)
+      
+      allPlatforms.forEach((platform, index) => {
+        if (!platform) return
+        
+        // 检查平台中心位置
+        const platformX = platform.x || 0
+        const platformY = platform.y || 0
+        const distanceX = Math.abs(platformX - x)
+        const distanceY = Math.abs(platformY - y)
+        
+        // 如果平台在范围内
+        if (distanceX < tolerance * 2 && distanceY < tolerance * 2) {
+          let bounds = null
+          try {
+            if (platform.body) {
+              bounds = {
+                left: platform.body.x,
+                right: platform.body.x + (platform.body.width || 0),
+                top: platform.body.y,
+                bottom: platform.body.y + (platform.body.height || 0)
+              }
+            }
+          } catch (e) {
+            // 忽略错误
+          }
+          
+          const withinX = bounds ? (x >= bounds.left - tolerance && x <= bounds.right + tolerance) : (distanceX < tolerance)
+          const withinY = bounds ? (y >= bounds.top - tolerance && y <= bounds.bottom + tolerance) : (distanceY < tolerance)
+          
+          if (withinX && withinY) {
+            if (platform._forcedGround) return // 不处理强制保留的平台
+            const isInvisible = !platform.visible || platform.alpha < 0.1
+            const hasNoTexture = !platform.texture || !platform.texture.key
+            const hasActiveBody = platform.body && platform.body.enable
+            
+            console.log(`平台 ${index}: x=${Math.round(platformX)}, y=${Math.round(platformY)}, visible=${platform.visible}, alpha=${platform.alpha}, body.enable=${hasActiveBody}`)
+            
+            // 如果是不可见的但有碰撞体，强制禁用并销毁
+            if (isInvisible || hasNoTexture || (hasActiveBody && isInvisible)) {
+              console.warn(`⚠️ 强制删除空气墙平台 ${index}`)
+              if (platform.body) {
+                platform.body.enable = false
+                platform.body.setImmovable(false)
+              }
+              try {
+                platform.destroy()
+                removedCount++
+              } catch (e) {
+                console.warn(`销毁平台失败:`, e)
+              }
+            }
+          }
+        }
+      })
+    }
+    
+    // 检查所有移动平台
+    if (this.movingPlatforms) {
+      const allMovingPlatforms = this.movingPlatforms.getChildren ? this.movingPlatforms.getChildren() : []
+      console.log(`检查 ${allMovingPlatforms.length} 个移动平台...`)
+      
+      allMovingPlatforms.forEach((platform, index) => {
+        if (!platform) return
+        
+        const platformX = platform.x || 0
+        const platformY = platform.y || 0
+        const distanceX = Math.abs(platformX - x)
+        const distanceY = Math.abs(platformY - y)
+        
+        if (distanceX < tolerance * 2 && distanceY < tolerance * 2) {
+          let bounds = null
+          try {
+            if (platform.body) {
+              bounds = {
+                left: platform.body.x,
+                right: platform.body.x + (platform.body.width || 0),
+                top: platform.body.y,
+                bottom: platform.body.y + (platform.body.height || 0)
+              }
+            }
+          } catch (e) {
+            // 忽略错误
+          }
+          
+          const withinX = bounds ? (x >= bounds.left - tolerance && x <= bounds.right + tolerance) : (distanceX < tolerance)
+          const withinY = bounds ? (y >= bounds.top - tolerance && y <= bounds.bottom + tolerance) : (distanceY < tolerance)
+          
+          if (withinX && withinY) {
+            if (platform._forcedGround) return // 不处理强制保留的移动平台（理论上不会有）
+            const isInvisible = !platform.visible || platform.alpha < 0.1
+            const hasNoTexture = !platform.texture || !platform.texture.key
+            const hasActiveBody = platform.body && platform.body.enable
+            
+            if (isInvisible || hasNoTexture || (hasActiveBody && isInvisible)) {
+              console.warn(`⚠️ 强制删除空气墙移动平台 ${index}`)
+              if (platform.body) {
+                platform.body.enable = false
+              }
+              try {
+                platform.destroy()
+                removedCount++
+              } catch (e) {
+                console.warn(`销毁移动平台失败:`, e)
+              }
+            }
+          }
+        }
+      })
+    }
+    
+    // 检查物理世界中的所有静态体（包括没有gameObject的残留碰撞体）
+    if (this.physics && this.physics.world) {
+      try {
+        const staticBodies = this.physics.world.staticBodies
+        if (staticBodies && staticBodies.list) {
+          console.log(`检查 ${staticBodies.list.length} 个静态物理体...`)
+          
+          staticBodies.list.forEach((body, index) => {
+            if (!body) return
+            
+            // 获取碰撞体的边界
+            const bounds = {
+              left: body.x || 0,
+              right: (body.x || 0) + (body.width || 0),
+              top: body.y || 0,
+              bottom: (body.y || 0) + (body.height || 0)
+            }
+            
+            // 检查是否在目标位置附近（使用更宽松的检测）
+            const withinX = x >= bounds.left - tolerance && x <= bounds.right + tolerance
+            const withinY = y >= bounds.top - tolerance && y <= bounds.bottom + tolerance
+            
+            if (withinX && withinY && body.enable) {
+              const obj = body.gameObject
+              const objX = obj ? (obj.x || body.x || 0) : (body.x || 0)
+              const objY = obj ? (obj.y || body.y || 0) : (body.y || 0)
+              
+              // 检查对象是否存在和可见
+              const hasNoObject = !obj || !obj.active
+              const isInvisible = obj ? (!obj.visible || obj.alpha < 0.1) : true
+              
+              // 详细输出所有在该位置的碰撞体信息
+              console.log(`静态体 ${index}: 范围=[${Math.round(bounds.left)}, ${Math.round(bounds.right)}], [${Math.round(bounds.top)}, ${Math.round(bounds.bottom)}], hasObject=${!!obj}, objectType=${obj?.constructor?.name || 'none'}, visible=${obj?.visible}, alpha=${obj?.alpha}, body.enable=${body.enable}`)
+              
+              // 如果没有对象或对象不可见，禁用碰撞体（这就是空气墙）
+              if (hasNoObject || isInvisible) {
+                console.warn(`⚠️ 发现无效静态体（空气墙），禁用碰撞: index=${index}, 范围=[${Math.round(bounds.left)}, ${Math.round(bounds.right)}], [${Math.round(bounds.top)}, ${Math.round(bounds.bottom)}]`)
+                body.enable = false
+                removedCount++
+              } else {
+                // 即使对象存在且可见，也输出信息帮助调试
+                console.log(`  → 对象类型: ${obj.constructor?.name}, 位置: (${Math.round(objX)}, ${Math.round(objY)})`)
+              }
+            }
+          })
+        }
+      } catch (e) {
+        console.warn('检查静态体时出错:', e)
+      }
+    }
+    
+    // 检查所有动态体（可能有些平台被错误地标记为动态体）
+    if (this.physics && this.physics.world) {
+      try {
+        const dynamicBodies = this.physics.world.dynamicBodies
+        if (dynamicBodies && dynamicBodies.list) {
+          console.log(`检查 ${dynamicBodies.list.length} 个动态物理体...`)
+          
+          dynamicBodies.list.forEach((body, index) => {
+            if (!body || !body.enable) return
+            
+            const bounds = {
+              left: body.x,
+              right: body.x + (body.width || 0),
+              top: body.y,
+              bottom: body.y + (body.height || 0)
+            }
+            
+            const withinX = x >= bounds.left - tolerance && x <= bounds.right + tolerance
+            const withinY = y >= bounds.top - tolerance && y <= bounds.bottom + tolerance
+            
+            if (withinX && withinY) {
+              const obj = body.gameObject
+              // 跳过玩家和敌人（它们应该是动态的）
+              if (obj && (obj.isPlayer || obj.isEnemy || obj.isProjectile)) return
+              
+              const hasNoObject = !obj || !obj.active
+              const isInvisible = obj ? (!obj.visible || obj.alpha < 0.1) : true
+              
+              if (hasNoObject || isInvisible) {
+                console.warn(`⚠️ 发现无效动态体（可能是残留平台），禁用碰撞: index=${index}`)
+                body.enable = false
+                removedCount++
+              }
+            }
+          })
+        }
+      } catch (e) {
+        console.warn('检查动态体时出错:', e)
+      }
+    }
+    
+    // 检查陷阱（可能陷阱的碰撞体在阻挡）
+    if (this.traps) {
+      const allTraps = this.traps.getChildren ? this.traps.getChildren() : []
+      console.log(`检查 ${allTraps.length} 个陷阱...`)
+      
+      allTraps.forEach((trap, index) => {
+        if (!trap || !trap.body) return
+        
+        const bounds = {
+          left: trap.body.x,
+          right: trap.body.x + (trap.body.width || 0),
+          top: trap.body.y,
+          bottom: trap.body.y + (trap.body.height || 0)
+        }
+        
+        const withinX = x >= bounds.left - tolerance && x <= bounds.right + tolerance
+        const withinY = y >= bounds.top - tolerance && y <= bounds.bottom + tolerance
+        
+        if (withinX && withinY) {
+          console.log(`陷阱 ${index}: x=${Math.round(trap.x)}, y=${Math.round(trap.y)}, visible=${trap.visible}, alpha=${trap.alpha}, body.enable=${trap.body.enable}`)
+          
+          // 如果陷阱不可见但有碰撞体，可能是问题
+          if ((!trap.visible || trap.alpha < 0.1) && trap.body.enable) {
+            console.warn(`⚠️ 发现不可见陷阱，禁用碰撞: index=${index}`)
+            trap.body.enable = false
+            removedCount++
+          }
+        }
+      })
+    }
+    
+    console.log(`共清理了 ${removedCount} 个碰撞体/平台`)
+    console.log(`==================`)
+    return removedCount
+  }
+  
+  // 全面清理所有空气墙
+  cleanupAllAirWalls() {
+    console.log('=== 全面清理所有空气墙 ===')
+    let totalRemoved = 0
+    
+    // 清理所有静态平台中的空气墙
+    if (this.platforms) {
+      const allPlatforms = this.platforms.getChildren ? this.platforms.getChildren() : []
+      allPlatforms.forEach((platform, index) => {
+        if (!platform) return
+        
+        const isInvisible = !platform.visible || platform.alpha < 0.1
+        const hasNoTexture = !platform.texture || !platform.texture.key
+        const hasActiveBody = platform.body && platform.body.enable
+        const hasInvalidSize = platform.body && (platform.body.width <= 0 || platform.body.height <= 0)
+        // 使用关卡世界尺寸，而不是固定 3000，避免误删后半段道路
+        const worldRightLimit = (this.worldWidth || 0) + 1000
+        const worldBottomLimit = (this.worldHeight || 0) + 1000
+        const isOutsideBounds = platform.x < -1000 || platform.x > worldRightLimit || platform.y < -1000 || platform.y > worldBottomLimit
+        
+        if ((isInvisible || hasNoTexture || hasInvalidSize || isOutsideBounds) && hasActiveBody) {
+          console.warn(`清理空气墙平台 ${index} at (${Math.round(platform.x)}, ${Math.round(platform.y)}) - 原因: ${isInvisible ? '不可见' : ''}${hasNoTexture ? '无纹理' : ''}${hasInvalidSize ? '尺寸无效' : ''}${isOutsideBounds ? '位置异常' : ''}`)
+          if (platform.body) {
+            platform.body.enable = false
+          }
+          try {
+            platform.destroy()
+            totalRemoved++
+          } catch (e) {
+            console.warn(`销毁平台失败:`, e)
+          }
+        }
+      })
+    }
+    
+    // 清理所有移动平台中的空气墙
+    if (this.movingPlatforms) {
+      const allMovingPlatforms = this.movingPlatforms.getChildren ? this.movingPlatforms.getChildren() : []
+      allMovingPlatforms.forEach((platform, index) => {
+        if (!platform) return
+        
+        const isInvisible = !platform.visible || platform.alpha < 0.1
+        const hasNoTexture = !platform.texture || !platform.texture.key
+        const hasActiveBody = platform.body && platform.body.enable
+        const hasInvalidSize = platform.body && (platform.body.width <= 0 || platform.body.height <= 0)
+        const worldRightLimit = (this.worldWidth || 0) + 1000
+        const worldBottomLimit = (this.worldHeight || 0) + 1000
+        const isOutsideBounds = platform.x < -1000 || platform.x > worldRightLimit || platform.y < -1000 || platform.y > worldBottomLimit
+        
+        if ((isInvisible || hasNoTexture || hasInvalidSize || isOutsideBounds) && hasActiveBody) {
+          console.warn(`清理空气墙移动平台 ${index} at (${Math.round(platform.x)}, ${Math.round(platform.y)}) - 原因: ${isInvisible ? '不可见' : ''}${hasNoTexture ? '无纹理' : ''}${hasInvalidSize ? '尺寸无效' : ''}${isOutsideBounds ? '位置异常' : ''}`)
+          if (platform.body) {
+            platform.body.enable = false
+          }
+          try {
+            platform.destroy()
+            totalRemoved++
+          } catch (e) {
+            console.warn(`销毁移动平台失败:`, e)
+          }
+        }
+      })
+    }
+    
+    // 清理所有静态体中的残留碰撞体
+    if (this.physics && this.physics.world) {
+      try {
+        const staticBodies = this.physics.world.staticBodies
+        if (staticBodies && staticBodies.list) {
+          staticBodies.list.forEach((body, index) => {
+            if (!body || !body.enable) return
+            
+            const obj = body.gameObject
+            const hasNoObject = !obj || !obj.active
+            const isInvisible = obj ? (!obj.visible || obj.alpha < 0.1) : true
+            const hasInvalidSize = body.width <= 0 || body.height <= 0
+            const worldRightLimit = (this.worldWidth || 0) + 1000
+            const worldBottomLimit = (this.worldHeight || 0) + 1000
+            const isOutsideBounds = body.x < -1000 || body.x > worldRightLimit || body.y < -1000 || body.y > worldBottomLimit
+            
+            if (hasNoObject || isInvisible || hasInvalidSize || isOutsideBounds) {
+              console.warn(`清理残留静态体 ${index} at (${Math.round(body.x)}, ${Math.round(body.y)}) - 原因: ${hasNoObject ? '无对象' : ''}${isInvisible ? '不可见' : ''}${hasInvalidSize ? '尺寸无效' : ''}${isOutsideBounds ? '位置异常' : ''}`)
+              body.enable = false
+              totalRemoved++
+            }
+          })
+        }
+      } catch (e) {
+        console.warn('清理静态体时出错:', e)
+      }
+    }
+    
+    console.log(`共清理了 ${totalRemoved} 个空气墙/残留碰撞体`)
+    console.log('==================')
+  }
+  
+  // 检查并清理特定位置的空气墙
+  checkAndRemoveAirWallAt(x, y, tolerance = 30) {
+    if (!this.platforms && !this.movingPlatforms) {
+      console.log(`位置 (${x}, ${y}) 附近没有平台组`)
+      return
+    }
+    
+    console.log(`=== 检查位置 (${x}, ${y}) 附近的平台 ===`)
+    let foundAirWall = false
+    let checkedCount = 0
+    
+    // 检查静态平台（检查所有平台，包括不可见的）
+    if (this.platforms) {
+      const allPlatforms = this.platforms.getChildren ? this.platforms.getChildren() : []
+      console.log(`检查 ${allPlatforms.length} 个静态平台...`)
+      
+      allPlatforms.forEach(platform => {
+        if (!platform) return
+        checkedCount++
+        
+        // 先检查平台中心位置是否在范围内（快速筛选）
+        const platformCenterX = platform.x || 0
+        const platformCenterY = platform.y || 0
+        const distanceX = Math.abs(platformCenterX - x)
+        const distanceY = Math.abs(platformCenterY - y)
+        
+        // 如果平台中心距离太远，跳过（优化性能）
+        if (distanceX > 200 || distanceY > 200) return
+        
+        // 尝试获取边界（即使平台不可见也尝试）
+        let bounds = null
+        try {
+          if (platform.body) {
+            // 直接使用body的边界，不依赖getPlatformBounds（它可能过滤掉不可见平台）
+            bounds = {
+              left: platform.body.x,
+              right: platform.body.x + (platform.body.width || 0),
+              top: platform.body.y,
+              bottom: platform.body.y + (platform.body.height || 0)
+            }
+          }
+        } catch (e) {
+          // 如果获取边界失败，尝试使用getPlatformBounds
+          bounds = this.getPlatformBounds(platform)
+        }
+        
+        if (!bounds) {
+          // 如果没有边界信息，但平台在附近，也检查
+          if (distanceX < tolerance * 2 && distanceY < tolerance * 2) {
+            const isInvisible = !platform.visible || platform.alpha < 0.1
+            const hasNoTexture = !platform.texture || !platform.texture.key
+            if (isInvisible || hasNoTexture) {
+              console.warn(`⚠️ 发现无边界信息的空气墙: x=${Math.round(platform.x)}, y=${Math.round(platform.y)}, visible=${platform.visible}`)
+              if (platform.body) platform.body.enable = false
+              try {
+                platform.destroy()
+                foundAirWall = true
+              } catch (e) {
+                console.warn('销毁平台失败:', e)
+              }
+            }
+          }
+          return
+        }
+        
+        // 检查平台是否在指定位置附近
+        const withinX = x >= bounds.left - tolerance && x <= bounds.right + tolerance
+        const withinY = y >= bounds.top - tolerance && y <= bounds.bottom + tolerance
+        
+        if (withinX && withinY) {
+          const isInvisible = !platform.visible || platform.alpha < 0.1
+          const hasNoTexture = !platform.texture || !platform.texture.key
+          const hasActiveBody = platform.body && platform.body.enable
+          
+          console.log(`找到平台: x=${Math.round(platform.x)}, y=${Math.round(platform.y)}, visible=${platform.visible}, alpha=${platform.alpha}, body.enable=${hasActiveBody}, 范围=[${Math.round(bounds.left)}, ${Math.round(bounds.right)}], [${Math.round(bounds.top)}, ${Math.round(bounds.bottom)}]`)
+          
+          // 如果平台不可见但有激活的碰撞体，就是空气墙
+          if ((isInvisible || hasNoTexture) && hasActiveBody) {
+            console.warn(`⚠️ 发现空气墙！正在删除...`)
+            if (platform.body) {
+              platform.body.enable = false
+            }
+            try {
+              platform.destroy()
+              foundAirWall = true
+            } catch (e) {
+              console.warn('销毁平台失败:', e)
+            }
+          } else if (isInvisible || hasNoTexture) {
+            // 不可见但没有激活的碰撞体，也删除
+            console.warn(`⚠️ 发现无效平台，正在删除...`)
+            try {
+              platform.destroy()
+              foundAirWall = true
+            } catch (e) {
+              console.warn('销毁平台失败:', e)
+            }
+          } else {
+            console.log(`✓ 平台正常（可见且有纹理）`)
+          }
+        }
+      })
+    }
+    
+    // 检查移动平台（检查所有平台，包括不可见的）
+    if (this.movingPlatforms) {
+      const allMovingPlatforms = this.movingPlatforms.getChildren ? this.movingPlatforms.getChildren() : []
+      console.log(`检查 ${allMovingPlatforms.length} 个移动平台...`)
+      
+      allMovingPlatforms.forEach(platform => {
+        if (!platform) return
+        checkedCount++
+        
+        const platformCenterX = platform.x || 0
+        const platformCenterY = platform.y || 0
+        const distanceX = Math.abs(platformCenterX - x)
+        const distanceY = Math.abs(platformCenterY - y)
+        
+        if (distanceX > 200 || distanceY > 200) return
+        
+        let bounds = null
+        try {
+          if (platform.body) {
+            bounds = {
+              left: platform.body.x,
+              right: platform.body.x + (platform.body.width || 0),
+              top: platform.body.y,
+              bottom: platform.body.y + (platform.body.height || 0)
+            }
+          }
+        } catch (e) {
+          bounds = this.getPlatformBounds(platform)
+        }
+        
+        if (!bounds) return
+        
+        const withinX = x >= bounds.left - tolerance && x <= bounds.right + tolerance
+        const withinY = y >= bounds.top - tolerance && y <= bounds.bottom + tolerance
+        
+        if (withinX && withinY) {
+          const isInvisible = !platform.visible || platform.alpha < 0.1
+          const hasNoTexture = !platform.texture || !platform.texture.key
+          const hasActiveBody = platform.body && platform.body.enable
+          
+          console.log(`找到移动平台: x=${Math.round(platform.x)}, y=${Math.round(platform.y)}, visible=${platform.visible}, alpha=${platform.alpha}, body.enable=${hasActiveBody}`)
+          
+          if ((isInvisible || hasNoTexture) && hasActiveBody) {
+            console.warn(`⚠️ 发现空气墙（移动平台）！正在删除...`)
+            if (platform.body) {
+              platform.body.enable = false
+            }
+            try {
+              platform.destroy()
+              foundAirWall = true
+            } catch (e) {
+              console.warn('销毁移动平台失败:', e)
+            }
+          } else if (isInvisible || hasNoTexture) {
+            console.warn(`⚠️ 发现无效移动平台，正在删除...`)
+            try {
+              platform.destroy()
+              foundAirWall = true
+            } catch (e) {
+              console.warn('销毁移动平台失败:', e)
+            }
+          } else {
+            console.log(`✓ 移动平台正常（可见且有纹理）`)
+          }
+        }
+      })
+    }
+    
+    console.log(`共检查了 ${checkedCount} 个平台`)
+    if (!foundAirWall) {
+      console.log(`位置 (${x}, ${y}) 附近没有发现空气墙`)
+    } else {
+      console.log(`已清理位置 (${x}, ${y}) 附近的空气墙`)
+    }
+    console.log(`==================`)
+  }
+  
+  // 强制清理指定位置的所有碰撞体（包括顽固的空气墙）
+  forceRemoveCollidersAt(x, y, tolerance = 50) {
+    console.log(`=== 强制清理位置 (${x}, ${y}) 附近的所有碰撞体 ===`)
+    let removedCount = 0
+    
+    // 清理静态平台和移动平台
+    const platformGroups = [this.platforms, this.movingPlatforms]
+    platformGroups.forEach((group, groupIndex) => {
+      if (!group) return
+      
+      const platforms = group.getChildren ? group.getChildren() : []
+      platforms.forEach((platform, index) => {
+        if (!platform) return
+        
+        const distance = Math.abs(platform.x - x) + Math.abs(platform.y - y)
+        if (distance <= tolerance) {
+          const isInvisible = !platform.visible || platform.alpha < 0.1
+          const hasNoTexture = !platform.texture || !platform.texture.key
+          const hasActiveBody = platform.body && platform.body.enable
+          
+          if (isInvisible || hasNoTexture || hasActiveBody) {
+            console.warn(`强制清理${groupIndex === 0 ? '静态' : '移动'}平台 ${index}: x=${Math.round(platform.x)}, y=${Math.round(platform.y)}, visible=${platform.visible}, hasBody=${hasActiveBody}`)
+            if (platform.body) {
+              platform.body.enable = false
+            }
+            try {
+              platform.destroy()
+              removedCount++
+            } catch (e) {
+              console.warn(`销毁平台失败:`, e)
+            }
+          }
+        }
+      })
+    })
+    
+    // 清理物理世界中的所有静态体
+    if (this.physics && this.physics.world) {
+      try {
+        const staticBodies = this.physics.world.staticBodies
+        if (staticBodies && staticBodies.list) {
+          // 从后往前遍历，避免索引问题
+          for (let i = staticBodies.list.length - 1; i >= 0; i--) {
+            const body = staticBodies.list[i]
+            if (!body || !body.enable) continue
+            
+            const distance = Math.abs(body.x - x) + Math.abs(body.y - y)
+            if (distance <= tolerance) {
+              const obj = body.gameObject
+              const hasNoObject = !obj || !obj.active
+              const isInvisible = obj ? (!obj.visible || obj.alpha < 0.1) : true
+              
+              console.warn(`强制清理静态体 ${i}: x=${Math.round(body.x)}, y=${Math.round(body.y)}, hasObject=${!hasNoObject}, visible=${!isInvisible}`)
+              body.enable = false
+              removedCount++
+              
+              // 如果有对应的游戏对象，也尝试销毁
+              if (obj && obj.destroy) {
+                try {
+                  obj.destroy()
+                } catch (e) {
+                  console.warn(`销毁游戏对象失败:`, e)
+                }
+              }
+            }
+          }
+        }
+      } catch (e) {
+        console.warn('清理静态体时出错:', e)
+      }
+    }
+    
+    // 清理动态体
+    if (this.physics && this.physics.world) {
+      try {
+        const dynamicBodies = this.physics.world.bodies
+        if (dynamicBodies && dynamicBodies.list) {
+          for (let i = dynamicBodies.list.length - 1; i >= 0; i--) {
+            const body = dynamicBodies.list[i]
+            if (!body || !body.enable || body.isStatic) continue
+            
+            const distance = Math.abs(body.x - x) + Math.abs(body.y - y)
+            if (distance <= tolerance) {
+              const obj = body.gameObject
+              const hasNoObject = !obj || !obj.active
+              const isInvisible = obj ? (!obj.visible || obj.alpha < 0.1) : true
+              
+              if (hasNoObject || isInvisible) {
+                console.warn(`强制清理动态体 ${i}: x=${Math.round(body.x)}, y=${Math.round(body.y)}`)
+                body.enable = false
+                removedCount++
+                
+                if (obj && obj.destroy) {
+                  try {
+                    obj.destroy()
+                  } catch (e) {
+                    console.warn(`销毁游戏对象失败:`, e)
+                  }
+                }
+              }
+            }
+          }
+        }
+      } catch (e) {
+        console.warn('清理动态体时出错:', e)
+      }
+    }
+    
+    console.log(`强制清理完成，共移除 ${removedCount} 个碰撞体`)
+    console.log(`==================`)
+    return removedCount
+  }
+  
+  // 关卡1布局：起始之地（强制引入：弹簧块）
   createLevel1Layout(screenWidth, groundY, midY, topY) {
     const platformBaseWidth = 100
     
@@ -1050,63 +2712,89 @@ export class GameScene extends Phaser.Scene {
     
     return [
       {
+        // 区域1（0-1280）
         range: [0, screenWidth],
         variant: 0,
-        ground: createConnectedGround(50, screenWidth - 50, [2.5, 2.5, 2.5, 2.0, 2.0]),
+        ground: createConnectedGround(50, screenWidth - 50, [2.5, 2.5, 2.0, 2.5, 2.0, 2.3]),
         mid: [
-          { x: 300, scale: 1.8 },
-          { x: 700, scale: 1.7 },
-          { x: 1050, scale: 1.9 }
+          { x: 250, scale: 1.6 },
+          { x: 600, scale: 1.8 },
+          { x: 950, scale: 1.7 }
         ],
         top: [
-          { x: 500, scale: 1.4 },
-          { x: 900, scale: 1.5 }
+          { x: 400, scale: 1.4 },
+          { x: 800, scale: 1.5 },
+          { x: 1100, scale: 1.3 } // 死路平台：孤立在顶层，与主路径断开
         ],
         movers: [
-          { x: 200, layer: 'mid', scale: 1.6, range: 180, speed: 50 },
-          { x: 800, layer: 'top', scale: 1.5, range: 200, speed: 45 }
+          { x: 1050, layer: 'top', scale: 1.2, range: 200, speed: 70 } // 死路平台旁的移动平台，唯一逃脱方式
         ]
       },
       {
+        // 区域2（1280-2560）
         range: [screenWidth, screenWidth * 2],
         variant: 1,
-        ground: createConnectedGround(screenWidth + 50, screenWidth * 2 - 50, [2.2, 2.0, 2.1, 2.3, 2.0]),
+        ground: createConnectedGround(screenWidth + 50, screenWidth * 2 - 50, [2.2, 2.0, 2.3, 2.1, 2.2]),
         mid: [
-          { x: screenWidth + 250, scale: 1.8 },
-          { x: screenWidth + 600, scale: 1.7 },
-          { x: screenWidth + 950, scale: 1.9 }
+          { x: screenWidth + 180, scale: 1.7 },
+          { x: screenWidth + 550, scale: 1.9 },
+          { x: screenWidth + 900, scale: 1.6 }
         ],
         top: [
-          { x: screenWidth + 450, scale: 1.4 },
-          { x: screenWidth + 850, scale: 1.5 }
+          { x: screenWidth + 350, scale: 1.5 },
+          { x: screenWidth + 750, scale: 1.4 },
+          { x: screenWidth + 1150, scale: 1.3 } // 死路平台：孤立在顶层
         ],
         movers: [
-          { x: screenWidth + 350, layer: 'top', scale: 1.5, range: 220, speed: 50 },
-          { x: screenWidth + 750, layer: 'mid', scale: 1.6, range: 180, speed: 55 }
+          { x: screenWidth + 1100, layer: 'top', scale: 1.2, range: 220, speed: 72 } // 死路平台旁的移动平台
         ]
       },
       {
-        range: [screenWidth * 2, this.worldWidth],
+        // 区域3（2560-3840）
+        range: [screenWidth * 2, screenWidth * 3],
         variant: 2,
-        ground: createConnectedGround(screenWidth * 2 + 50, this.worldWidth - 50, [2.1, 2.0, 2.2, 2.3, 2.0, 2.2]),
+        ground: createConnectedGround(screenWidth * 2 + 50, screenWidth * 3 - 50, [2.1, 2.2, 2.0, 2.3, 2.1, 2.2]),
         mid: [
-          { x: screenWidth * 2 + 280, scale: 1.8 },
+          { x: screenWidth * 2 + 240, scale: 1.8 },
           { x: screenWidth * 2 + 650, scale: 1.7 },
-          { x: this.worldWidth - 200, scale: 1.8 }
+          { x: screenWidth * 2 + 1000, scale: 1.9 }
         ],
         top: [
-          { x: screenWidth * 2 + 450, scale: 1.4 },
-          { x: screenWidth * 2 + 850, scale: 1.5 }
+          { x: screenWidth * 2 + 450, scale: 1.5 },
+          { x: screenWidth * 2 + 850, scale: 1.6 },
+          { x: screenWidth * 2 + 1200, scale: 1.3 } // 死路平台：孤立在顶层
         ],
+        special: [],
         movers: [
-          { x: screenWidth * 2 + 200, layer: 'mid', scale: 1.6, range: 200, speed: 55 },
-          { x: screenWidth * 2 + 600, layer: 'top', scale: 1.5, range: 180, speed: 50 }
+          { x: screenWidth * 2 + 1150, layer: 'top', scale: 1.2, range: 240, speed: 75 }, // 死路平台旁的移动平台
+          // 额外兜底：在区域3中央增加一条地面层移动平台，帮助跨越主路径大间隙
+          { x: screenWidth * 2 + 740, layer: 'ground', scale: 1.8, range: 240, speed: 70 }
+        ]
+      },
+      {
+        // 区域4-8（3840-10240）：继续使用原有布局
+        range: [screenWidth * 3, this.worldWidth],
+        variant: 0,
+        ground: createConnectedGround(screenWidth * 3 + 50, this.worldWidth - 50, [2.2, 2.1, 2.3, 2.0, 2.2]),
+        mid: [
+          { x: screenWidth * 3 + 300, scale: 1.9 },
+          { x: screenWidth * 3 + 700, scale: 1.8 },
+          { x: this.worldWidth - 250, scale: 1.7 }
+        ],
+        top: [
+          { x: screenWidth * 3 + 500, scale: 1.5 },
+          { x: screenWidth * 3 + 900, scale: 1.6 },
+          { x: screenWidth * 3 + 1300, scale: 1.3 } // 死路平台：孤立在顶层
+        ],
+        special: [],
+        movers: [
+          { x: screenWidth * 3 + 1250, layer: 'top', scale: 1.2, range: 250, speed: 75 } // 死路平台旁的移动平台，唯一逃脱方式
         ]
       }
     ]
   }
   
-  // 关卡2布局：更多移动平台，垂直结构
+  // 关卡2布局：更多移动平台，垂直结构，添加必须使用移动平台才能通过的区域
   createLevel2Layout(screenWidth, groundY, midY, topY) {
     const platformBaseWidth = 100
     
@@ -1121,71 +2809,128 @@ export class GameScene extends Phaser.Scene {
       return platforms
     }
     
+    // 创建带大间隙的地面（必须使用移动平台才能通过）
+    const createGroundWithLargeGaps = (startX, endX, segments) => {
+      const padding = 60
+      const availableWidth = Math.max(0, (endX - startX) - padding * 2)
+      const totalLength = segments.reduce((sum, segment) => {
+        const width = platformBaseWidth * (segment.scale || 2)
+        const gap = Math.max(0, segment.gap || 0)
+        return sum + width + gap
+      }, 0)
+      const startOffset = totalLength < availableWidth ? (availableWidth - totalLength) / 2 : 0
+      let currentX = startX + padding + startOffset
+      const platforms = []
+      segments.forEach(segment => {
+        const scale = segment.scale || 2
+        const width = platformBaseWidth * scale
+        platforms.push({ x: currentX + width / 2, scale })
+        currentX += width + Math.max(0, segment.gap || 0)
+      })
+      return platforms
+    }
+    
     return [
       {
+        // 区域1（0-1280）
         range: [0, screenWidth],
         variant: 0,
-        ground: createConnectedGround(50, screenWidth - 50, [2.0, 2.0, 2.0, 2.0, 2.0]),
+        ground: createConnectedGround(50, screenWidth - 50, [1.8, 1.8, 1.9, 1.8, 1.9]),
         mid: [
-          { x: 200, scale: 1.6 },
-          { x: 500, scale: 1.8 },
-          { x: 800, scale: 1.7 },
-          { x: 1100, scale: 1.9 }
+          { x: 200, scale: 2.2 },
+          { x: 550, scale: 2.0 },
+          { x: 900, scale: 2.3 },
+          { x: 1150, scale: 2.1 }
         ],
         top: [
           { x: 350, scale: 1.5 },
-          { x: 650, scale: 1.4 },
-          { x: 950, scale: 1.6 }
+          { x: 650, scale: 1.6 },
+          { x: 950, scale: 1.4 }
         ],
+        special: [],
         movers: [
-          { x: 150, layer: 'mid', scale: 1.5, range: 200, speed: 55 },
-          { x: 450, layer: 'top', scale: 1.4, range: 180, speed: 50 },
-          { x: 750, layer: 'mid', scale: 1.6, range: 220, speed: 60 },
-          { x: 1050, layer: 'top', scale: 1.5, range: 200, speed: 52 }
+          { x: 320, layer: 'ground', scale: 1.8, range: 180, speed: 60 },
+          { x: 680, layer: 'mid', scale: 2.0, range: 200, speed: 55 },
+          { x: 1020, layer: 'ground', scale: 1.9, range: 190, speed: 58 }
         ]
       },
       {
+        // 区域2（1280-2560）
         range: [screenWidth, screenWidth * 2],
         variant: 1,
-        ground: createConnectedGround(screenWidth + 50, screenWidth * 2 - 50, [2.1, 2.1, 2.1, 2.1, 2.1]),
+        ground: createConnectedGround(screenWidth + 50, screenWidth * 2 - 50, [1.9, 1.8, 1.9, 1.8, 1.9]),
         mid: [
-          { x: screenWidth + 180, scale: 1.7 },
-          { x: screenWidth + 480, scale: 1.8 },
-          { x: screenWidth + 780, scale: 1.6 },
-          { x: screenWidth + 1080, scale: 1.9 }
+          { x: screenWidth + 180, scale: 2.1 },
+          { x: screenWidth + 500, scale: 2.3 },
+          { x: screenWidth + 850, scale: 2.0 },
+          { x: screenWidth + 1100, scale: 2.2 }
         ],
         top: [
-          { x: screenWidth + 330, scale: 1.5 },
-          { x: screenWidth + 630, scale: 1.4 },
-          { x: screenWidth + 930, scale: 1.6 }
+          { x: screenWidth + 330, scale: 1.6 },
+          { x: screenWidth + 650, scale: 1.5 },
+          { x: screenWidth + 950, scale: 1.7 }
         ],
         movers: [
-          { x: screenWidth + 250, layer: 'top', scale: 1.5, range: 240, speed: 55 },
-          { x: screenWidth + 550, layer: 'mid', scale: 1.6, range: 200, speed: 58 },
-          { x: screenWidth + 850, layer: 'top', scale: 1.4, range: 220, speed: 52 },
-          { x: screenWidth + 1150, layer: 'mid', scale: 1.7, range: 180, speed: 60 }
+          { x: screenWidth + 340, layer: 'ground', scale: 1.9, range: 180, speed: 62 },
+          { x: screenWidth + 680, layer: 'mid', scale: 2.1, range: 200, speed: 58 },
+          { x: screenWidth + 880, layer: 'ground', scale: 1.8, range: 190, speed: 60 },
+          { x: screenWidth + 1110, layer: 'top', scale: 1.6, range: 180, speed: 56 }
         ]
       },
       {
-        range: [screenWidth * 2, this.worldWidth],
+        // 区域3（2560-3840）
+        range: [screenWidth * 2, screenWidth * 3],
         variant: 2,
-        ground: createConnectedGround(screenWidth * 2 + 50, this.worldWidth - 50, [2.2, 2.2, 2.2, 2.2, 2.2, 2.0]),
+        ground: createConnectedGround(screenWidth * 2 + 50, screenWidth * 3 - 50, [1.8, 1.9, 1.8, 1.9, 1.8, 1.9]),
         mid: [
-          { x: screenWidth * 2 + 200, scale: 1.8 },
-          { x: screenWidth * 2 + 550, scale: 1.7 },
-          { x: screenWidth * 2 + 900, scale: 1.9 },
-          { x: this.worldWidth - 150, scale: 1.8 }
+          { x: screenWidth * 2 + 200, scale: 2.2 },
+          { x: screenWidth * 2 + 550, scale: 2.1 },
+          { x: screenWidth * 2 + 900, scale: 2.3 },
+          { x: screenWidth * 3 - 150, scale: 2.0 }
         ],
         top: [
-          { x: screenWidth * 2 + 380, scale: 1.5 },
-          { x: screenWidth * 2 + 730, scale: 1.6 },
-          { x: this.worldWidth - 300, scale: 1.4 }
+          { x: screenWidth * 2 + 380, scale: 1.6 },
+          { x: screenWidth * 2 + 730, scale: 1.5 },
+          { x: screenWidth * 2 + 1080, scale: 1.7 }
         ],
+        special: [],
         movers: [
-          { x: screenWidth * 2 + 300, layer: 'mid', scale: 1.6, range: 220, speed: 58 },
-          { x: screenWidth * 2 + 650, layer: 'top', scale: 1.5, range: 200, speed: 55 },
-          { x: screenWidth * 2 + 1000, layer: 'mid', scale: 1.7, range: 240, speed: 62 },
-          { x: this.worldWidth - 250, layer: 'top', scale: 1.6, range: 200, speed: 56 }
+          { x: screenWidth * 2 + 160, layer: 'ground', scale: 1.9, range: 190, speed: 64 },
+          { x: screenWidth * 2 + 445, layer: 'mid', scale: 2.2, range: 210, speed: 60 },
+          { x: screenWidth * 2 + 670, layer: 'ground', scale: 1.8, range: 190, speed: 62 },
+          { x: screenWidth * 2 + 910, layer: 'top', scale: 1.7, range: 190, speed: 58 },
+          { x: screenWidth * 2 + 1140, layer: 'ground', scale: 1.9, range: 190, speed: 64 },
+          // 手动兜底：在区域3中央添加一条地面层横向电梯，覆盖大间隙
+          { x: screenWidth * 2 + 740, layer: 'ground', scale: 1.6, range: 260, speed: 72 }
+        ]
+      },
+      {
+        range: [screenWidth * 3, this.worldWidth],
+        variant: 0,
+        // 最终区域：更多大间隙挑战
+        ground: createGroundWithLargeGaps(screenWidth * 3, this.worldWidth, [
+          { scale: 2.0 },
+          { scale: 1.9, gap: 300 }, // 最大间隙
+          { scale: 2.3 },
+          { scale: 2.1, gap: 320 }, // 另一个大间隙
+          { scale: 2.2 }
+        ]),
+        mid: [
+          { x: screenWidth * 3 + 250, scale: 1.9 },
+          { x: screenWidth * 3 + 650, scale: 2.0 },
+          { x: this.worldWidth - 200, scale: 1.8 }
+        ],
+        top: [
+          { x: screenWidth * 3 + 400, scale: 1.6 },
+          { x: screenWidth * 3 + 800, scale: 1.7 },
+          { x: this.worldWidth - 350, scale: 1.5 }
+        ],
+        // 关键移动平台：跨越大间隙
+        movers: [
+          { x: screenWidth * 3 + 400, layer: 'ground', scale: 2.5, range: 320, speed: 70 },
+          { x: screenWidth * 3 + 300, layer: 'mid', scale: 1.8, range: 250, speed: 60 },
+          { x: screenWidth * 3 + 1100, layer: 'ground', scale: 2.8, range: 340, speed: 75 },
+          { x: this.worldWidth - 300, layer: 'top', scale: 1.7, range: 200, speed: 58 }
         ]
       }
     ]
@@ -1228,86 +2973,529 @@ export class GameScene extends Phaser.Scene {
       return platforms
     }
     
-    // 第三关特色：大平台连续结构，阶梯式平台，少量移动平台
+    // 关卡3：黑暗洞穴（组合运用：弹簧块 + 传送带）
     return [
       {
+        // 区域1（0-1280）
         range: [0, screenWidth],
         variant: 0,
-        // 第一部分：连续的大平台地面，形成宽阔的战斗区域，并加入两处大间隙
         ground: createGroundWithGaps(0, screenWidth, [
-          { scale: 3.0, gap: 170 },
-          { scale: 2.7, gap: 150 },
-          { scale: 2.6 }
+          { scale: 2.5, gap: 30 },
+          { scale: 2.0, gap: 50 },
+          { scale: 2.8, gap: 40 },
+          { scale: 2.2, gap: 60 },
+          { scale: 2.5, gap: 35 },
+          { scale: 2.0, gap: 45 }
         ]),
-        // 阶梯式平台：从低到高，形成跳跃路径
         mid: [
-          { x: 200, scale: 2.5 },   // 低阶梯
-          { x: 500, scale: 2.8 },   // 中阶梯
-          { x: 850, scale: 3.0 },   // 高阶梯
-          { x: 1200, scale: 2.6 }   // 结束平台
+          { x: 250, scale: 1.8 },
+          { x: 600, scale: 2.0 },
+          { x: 950, scale: 1.6 },
+          { x: 1200, scale: 1.9 }
         ],
-        // 顶部平台：形成上层战斗区域
         top: [
-          { x: 400, scale: 2.2 },
-          { x: 750, scale: 2.5 },
-          { x: 1100, scale: 2.3 }
+          { x: 400, scale: 1.3 },
+          { x: 750, scale: 1.4 },
+          { x: 1100, scale: 1.2 },
+          { x: 1250, scale: 1.1 } // 死路平台：孤立在顶层
         ],
-        // 少量移动平台：只在关键位置
         movers: [
-          { x: 600, layer: 'mid', scale: 2.0, range: 150, speed: 45 },
-          { x: 1000, layer: 'top', scale: 2.0, range: 120, speed: 40 }
+          { x: 1200, layer: 'top', scale: 1.1, range: 200, speed: 70 } // 死路平台旁的移动平台，唯一逃脱方式
         ]
       },
       {
+        // 区域2（1280-2560）
         range: [screenWidth, screenWidth * 2],
         variant: 1,
-        // 第二部分：更宽的地面平台，形成大型战斗场地
-        ground: createConnectedGround(screenWidth + 50, screenWidth * 2 - 50, [4.0, 4.5, 4.0, 3.5, 3.5]),
-        // 双层平台结构：上下两层，需要垂直移动
+        ground: createGroundWithGaps(screenWidth, screenWidth * 2, [
+          { scale: 2.3, gap: 30 },
+          { scale: 2.5, gap: 50 },
+          { scale: 2.0, gap: 40 },
+          { scale: 2.7, gap: 60 },
+          { scale: 2.2, gap: 35 }
+        ]),
         mid: [
-          { x: screenWidth + 300, scale: 3.2 },
-          { x: screenWidth + 700, scale: 3.5 },
-          { x: screenWidth + 1100, scale: 3.0 }
+          { x: screenWidth + 280, scale: 1.9 },
+          { x: screenWidth + 600, scale: 2.1 },
+          { x: screenWidth + 950, scale: 1.7 },
+          { x: screenWidth + 1250, scale: 2.0 }
         ],
         top: [
-          { x: screenWidth + 150, scale: 2.8 },
-          { x: screenWidth + 550, scale: 3.0 },
-          { x: screenWidth + 950, scale: 2.9 },
-          { x: screenWidth + 1300, scale: 2.7 }
+          { x: screenWidth + 450, scale: 1.4 },
+          { x: screenWidth + 800, scale: 1.3 },
+          { x: screenWidth + 1150, scale: 1.5 },
+          { x: screenWidth + 1300, scale: 1.1 } // 死路平台：孤立在顶层
         ],
-        // 移动平台：连接上下层
         movers: [
-          { x: screenWidth + 450, layer: 'mid', scale: 2.5, range: 180, speed: 50 },
-          { x: screenWidth + 850, layer: 'top', scale: 2.3, range: 160, speed: 48 }
+          { x: screenWidth + 1250, layer: 'top', scale: 1.1, range: 220, speed: 72 } // 死路平台旁的移动平台
         ]
       },
       {
-        range: [screenWidth * 2, this.worldWidth],
+        // 区域3（2560-3840）
+        range: [screenWidth * 2, screenWidth * 3],
         variant: 2,
-        // 第三部分：最终区域，超大地面平台，挑战区域，加入一处大间隙
-        ground: createGroundWithGaps(screenWidth * 2, this.worldWidth, [
-          { scale: 3.4 },
-          { scale: 3.2, gap: 180 },
-          { scale: 3.3 }
+        ground: createGroundWithGaps(screenWidth * 2, screenWidth * 3, [
+          { scale: 2.4, gap: 30 },
+          { scale: 2.1, gap: 50 },
+          { scale: 2.6, gap: 40 },
+          { scale: 2.0, gap: 60 },
+          { scale: 2.5, gap: 35 },
+          { scale: 2.2, gap: 45 }
         ]),
-        // 高台结构：形成最后的挑战
         mid: [
-          { x: screenWidth * 2 + 250, scale: 3.5 },
-          { x: screenWidth * 2 + 650, scale: 3.8 },
-          { x: screenWidth * 2 + 1050, scale: 3.6 },
-          { x: this.worldWidth - 200, scale: 3.4 }
+          { x: screenWidth * 2 + 300, scale: 2.0 },
+          { x: screenWidth * 2 + 650, scale: 1.8 },
+          { x: screenWidth * 2 + 1000, scale: 2.2 },
+          { x: screenWidth * 3 - 200, scale: 1.9 }
         ],
         top: [
-          { x: screenWidth * 2 + 400, scale: 3.2 },
-          { x: screenWidth * 2 + 800, scale: 3.5 },
-          { x: screenWidth * 2 + 1200, scale: 3.3 },
-          { x: this.worldWidth - 150, scale: 3.0 }
+          { x: screenWidth * 2 + 500, scale: 1.5 },
+          { x: screenWidth * 2 + 850, scale: 1.4 },
+          { x: screenWidth * 2 + 1200, scale: 1.6 },
+          { x: screenWidth * 2 + 1350, scale: 1.1 } // 死路平台：孤立在顶层
         ],
-        // 最终区域的移动平台：更快的速度
         movers: [
-          { x: screenWidth * 2 + 500, layer: 'mid', scale: 2.8, range: 200, speed: 55 },
-          { x: screenWidth * 2 + 900, layer: 'top', scale: 2.6, range: 180, speed: 52 },
-          { x: this.worldWidth - 300, layer: 'mid', scale: 2.7, range: 170, speed: 50 }
+          { x: screenWidth * 2 + 1300, layer: 'top', scale: 1.1, range: 240, speed: 75 } // 死路平台旁的移动平台
+        ]
+      },
+      {
+        range: [screenWidth * 3, this.worldWidth],
+        variant: 0,
+        // 最终区域：最大挑战，超大间隙
+        ground: createGroundWithGaps(screenWidth * 3, this.worldWidth, [
+          { scale: 3.5 },
+          { scale: 3.3, gap: 350 }, // 最大间隙
+          { scale: 3.6 },
+          { scale: 3.4, gap: 380 }, // 另一个超大间隙
+          { scale: 3.7 }
+        ]),
+        // 最终高台
+        mid: [
+          { x: screenWidth * 3 + 300, scale: 3.8 },
+          { x: screenWidth * 3 + 750, scale: 4.0 },
+          { x: this.worldWidth - 250, scale: 3.6 }
+        ],
+        top: [
+          { x: screenWidth * 3 + 500, scale: 3.5 },
+          { x: screenWidth * 3 + 950, scale: 3.7 },
+          { x: this.worldWidth - 200, scale: 3.4 },
+          { x: screenWidth * 3 + 1300, scale: 1.3 } // 死路平台：孤立在顶层
+        ],
+        // 关键移动平台：跨越超大间隙
+        movers: [
+          { x: screenWidth * 3 + 600, layer: 'ground', scale: 3.5, range: 370, speed: 75 }, // 跨越第一个超大间隙
+          { x: screenWidth * 3 + 400, layer: 'mid', scale: 3.0, range: 250, speed: 60 },
+          { x: screenWidth * 3 + 1400, layer: 'ground', scale: 3.8, range: 400, speed: 80 }, // 跨越第二个超大间隙
+          { x: this.worldWidth - 400, layer: 'top', scale: 2.9, range: 200, speed: 58 },
+          { x: screenWidth * 3 + 1250, layer: 'top', scale: 1.2, range: 250, speed: 75 } // 死路平台旁的移动平台，唯一逃脱方式
+        ]
+      }
+    ]
+  }
+
+  // 关卡4：冰封山脊 - 垂直电梯挑战，大量垂直移动平台
+  createLevel4Layout(screenWidth, groundY, midY, topY) {
+    const platformBaseWidth = 100
+    const createSparseGround = (startX, endX, segments) => {
+      const padding = 60
+      let currentX = startX + padding
+      const platforms = []
+      segments.forEach(segment => {
+        const scale = segment.scale || 2.0
+        const width = platformBaseWidth * scale
+        platforms.push({ x: currentX + width / 2, scale })
+        currentX += width + (segment.gap || 300) // 大间隙，必须用电梯
+      })
+      return platforms
+    }
+    const trapOffsetY = (y) => y - 12
+    const verticalRange = 280 // 垂直移动范围
+    
+    return [
+      {
+        // 区域1（0-1280）
+        range: [0, screenWidth],
+        variant: 1,
+        ground: createSparseGround(0, screenWidth, [
+          { scale: 2.5 },
+          { scale: 2.5 },
+          { scale: 2.3 },
+          { scale: 2.6 },
+          { scale: 2.4 }
+        ]),
+        mid: [
+          { x: 300, scale: 2.0 },
+          { x: 650, scale: 2.2 },
+          { x: 1000, scale: 1.9 }
+        ],
+        top: [
+          { x: 450, scale: 1.5 },
+          { x: 800, scale: 1.6 },
+          { x: 1150, scale: 1.3 } // 死路平台：孤立在顶层
+        ],
+        movers: [
+          { x: 1100, layer: 'top', scale: 1.2, range: 200, speed: 70 } // 死路平台旁的移动平台，唯一逃脱方式
+        ]
+      },
+      {
+        // 区域2（1280-2560）
+        range: [screenWidth, screenWidth * 2],
+        variant: 2,
+        ground: createSparseGround(screenWidth, screenWidth * 2, [
+          { scale: 2.4 },
+          { scale: 2.6 },
+          { scale: 2.3 },
+          { scale: 2.5 },
+          { scale: 2.4 }
+        ]),
+        mid: [
+          { x: screenWidth + 320, scale: 2.1 },
+          { x: screenWidth + 680, scale: 2.3 },
+          { x: screenWidth + 1050, scale: 2.0 }
+        ],
+        top: [
+          { x: screenWidth + 480, scale: 1.6 },
+          { x: screenWidth + 850, scale: 1.7 },
+          { x: screenWidth + 1200, scale: 1.3 } // 死路平台：孤立在顶层
+        ],
+        movers: [
+          { x: 1850, layer: 'mid', scale: 2.0, range: 650, speed: 90 }, // 手动配置移动平台：x: 1850, y: midY
+          { x: screenWidth + 1150, layer: 'top', scale: 1.2, range: 220, speed: 72 } // 死路平台旁的移动平台
+        ]
+      },
+      {
+        // 区域3（2560-3840）
+        range: [screenWidth * 2, screenWidth * 3],
+        variant: 0,
+        ground: createSparseGround(screenWidth * 2, screenWidth * 3, [
+          { scale: 2.5 },
+          { scale: 2.4 },
+          { scale: 2.6 },
+          { scale: 2.3 },
+          { scale: 2.5 },
+          { scale: 2.4 }
+        ]),
+        mid: [
+          { x: screenWidth * 2 + 350, scale: 2.2 },
+          { x: screenWidth * 2 + 700, scale: 2.0 },
+          { x: screenWidth * 2 + 1050, scale: 2.3 },
+          { x: screenWidth * 3 - 200, scale: 2.1 }
+        ],
+        top: [
+          { x: screenWidth * 2 + 500, scale: 1.7 },
+          { x: screenWidth * 2 + 900, scale: 1.6 },
+          { x: screenWidth * 3 - 200, scale: 1.8 },
+          { x: screenWidth * 2 + 1250, scale: 1.3 } // 死路平台：孤立在顶层
+        ],
+        special: [],
+        movers: [
+          // 自动生成的移动平台会在3000-3400空档生成（由LevelPatcher处理）
+          { x: screenWidth * 2 + 1200, layer: 'top', scale: 1.2, range: 240, speed: 75 } // 死路平台旁的移动平台
+        ]
+      },
+      {
+        range: [screenWidth * 3, this.worldWidth],
+        variant: 1,
+        ground: createSparseGround(screenWidth * 3, this.worldWidth, [
+          { scale: 2.7, gap: 450 },
+          { scale: 2.6, gap: 480 },
+          { scale: 2.8 }
+        ]),
+        mid: [
+          { x: screenWidth * 3 + 700, scale: 2.4 }
+        ],
+        top: [
+          { x: screenWidth * 3 + 1100, scale: 2.2 },
+          { x: screenWidth * 3 + 1400, scale: 1.3 } // 死路平台：孤立在顶层
+        ],
+        movers: [
+          { x: screenWidth * 3 + 400, layer: 'ground', scale: 2.8, range: verticalRange, speed: 64, vertical: true },
+          { x: screenWidth * 3 + 800, layer: 'ground', scale: 2.7, range: verticalRange, speed: 66, vertical: true },
+          { x: screenWidth * 3 + 1200, layer: 'ground', scale: 2.9, range: verticalRange, speed: 68, vertical: true },
+          { x: this.worldWidth - 300, layer: 'mid', scale: 2.3, range: 220, speed: 54 },
+          { x: screenWidth * 3 + 1350, layer: 'top', scale: 1.2, range: 250, speed: 75 } // 死路平台旁的移动平台，唯一逃脱方式
+        ],
+        traps: [
+          { type: 'flame', x: screenWidth * 3 + 600, y: trapOffsetY(midY), width: 48, height: 64, damage: 34 },
+          { type: 'spike', x: screenWidth * 3 + 1000, y: trapOffsetY(groundY), width: 48, damage: 28 },
+          { type: 'flame', x: screenWidth * 3 + 1400, y: trapOffsetY(topY), width: 48, height: 64, damage: 34 },
+          { type: 'spike', x: this.worldWidth - 400, y: trapOffsetY(groundY), width: 48, damage: 28 }
+        ]
+      }
+    ]
+  }
+
+  // 关卡5：熔岩深渊 - 水平快速移动平台，需要精确时机
+  createLevel5Layout(screenWidth, groundY, midY, topY) {
+    const platformBaseWidth = 100
+    const createIsolatedGround = (startX, endX, segments) => {
+      const padding = 80
+      let currentX = startX + padding
+      const platforms = []
+      segments.forEach(segment => {
+        const scale = segment.scale || 2.0
+        const width = platformBaseWidth * scale
+        platforms.push({ x: currentX + width / 2, scale })
+        currentX += width + (segment.gap || 400) // 超大间隙，必须用快速移动平台
+      })
+      return platforms
+    }
+    const trapOffsetY = (y) => y - 12
+    const fastHorizontalRange = 350 // 快速水平移动范围
+    
+    return [
+      {
+        // 区域1（0-1280）
+        range: [0, screenWidth],
+        variant: 2,
+        ground: createIsolatedGround(0, screenWidth, [
+          { scale: 2.0, gap: 80 },
+          { scale: 1.8, gap: 100 },
+          { scale: 2.2, gap: 90 },
+          { scale: 1.9, gap: 110 },
+          { scale: 2.1, gap: 95 }
+        ]),
+        mid: [
+          { x: 300, scale: 1.8 },
+          { x: 700, scale: 2.0 },
+          { x: 1100, scale: 1.7 }
+        ],
+        top: [
+          { x: 500, scale: 1.4 },
+          { x: 900, scale: 1.5 },
+          { x: 1200, scale: 1.2 } // 死路平台：孤立在顶层
+        ],
+        movers: [
+          { x: 1150, layer: 'top', scale: 1.1, range: 200, speed: 70 } // 死路平台旁的移动平台，唯一逃脱方式
+        ]
+      },
+      {
+        // 区域2（1280-2560）
+        range: [screenWidth, screenWidth * 2],
+        variant: 0,
+        ground: createIsolatedGround(screenWidth, screenWidth * 2, [
+          { scale: 1.9, gap: 80 },
+          { scale: 2.1, gap: 100 },
+          { scale: 1.8, gap: 90 },
+          { scale: 2.2, gap: 110 },
+          { scale: 2.0, gap: 95 }
+        ]),
+        mid: [
+          { x: screenWidth + 350, scale: 1.9 },
+          { x: screenWidth + 750, scale: 2.1 },
+          { x: screenWidth + 1150, scale: 1.8 }
+        ],
+        top: [
+          { x: screenWidth + 550, scale: 1.5 },
+          { x: screenWidth + 950, scale: 1.6 },
+          { x: screenWidth + 1250, scale: 1.2 } // 死路平台：孤立在顶层
+        ],
+        special: [],
+        movers: [
+          // 自动生成的移动平台会在1700-2100间隔生成（由LevelPatcher处理）
+          { x: screenWidth + 1200, layer: 'top', scale: 1.1, range: 220, speed: 72 } // 死路平台旁的移动平台
+        ]
+      },
+      {
+        // 区域3（2560-3840）
+        range: [screenWidth * 2, screenWidth * 3],
+        variant: 1,
+        ground: createIsolatedGround(screenWidth * 2, screenWidth * 3, [
+          { scale: 2.0, gap: 80 },
+          { scale: 1.9, gap: 100 },
+          { scale: 2.1, gap: 90 },
+          { scale: 1.8, gap: 110 },
+          { scale: 2.2, gap: 95 },
+          { scale: 2.0, gap: 100 }
+        ]),
+        mid: [
+          { x: screenWidth * 2 + 300, scale: 2.0 },
+          { x: screenWidth * 2 + 700, scale: 1.9 },
+          { x: screenWidth * 2 + 1100, scale: 2.1 },
+          { x: screenWidth * 3 - 200, scale: 1.8 }
+        ],
+        top: [
+          { x: screenWidth * 2 + 500, scale: 1.6 },
+          { x: screenWidth * 2 + 900, scale: 1.5 },
+          { x: screenWidth * 3 - 200, scale: 1.7 },
+          { x: screenWidth * 2 + 1350, scale: 1.2 } // 死路平台：孤立在顶层
+        ],
+        movers: [
+          { x: screenWidth * 2 + 1300, layer: 'top', scale: 1.1, range: 240, speed: 75 } // 死路平台旁的移动平台
+        ]
+      },
+      {
+        range: [screenWidth * 3, this.worldWidth],
+        variant: 2,
+        ground: createIsolatedGround(screenWidth * 3, this.worldWidth, [
+          { scale: 2.5, gap: 550 },
+          { scale: 2.3, gap: 580 },
+          { scale: 2.6 }
+        ]),
+        mid: [
+          { x: screenWidth * 3 + 800, scale: 2.4 }
+        ],
+        top: [
+          { x: screenWidth * 3 + 1200, scale: 2.2 },
+          { x: screenWidth * 3 + 1500, scale: 1.2 } // 死路平台：孤立在顶层
+        ],
+        movers: [
+          { x: screenWidth * 3 + 500, layer: 'ground', scale: 3.0, range: fastHorizontalRange, speed: 98 },
+          { x: screenWidth * 3 + 900, layer: 'ground', scale: 2.9, range: fastHorizontalRange, speed: 100 },
+          { x: screenWidth * 3 + 1300, layer: 'ground', scale: 3.1, range: fastHorizontalRange, speed: 102 },
+          { x: this.worldWidth - 300, layer: 'top', scale: 2.5, range: 260, speed: 78 },
+          { x: screenWidth * 3 + 1450, layer: 'top', scale: 1.1, range: 250, speed: 75 } // 死路平台旁的移动平台，唯一逃脱方式
+        ],
+        traps: [
+          { type: 'spike', x: screenWidth * 3 + 600, y: trapOffsetY(groundY), width: 48, damage: 36 },
+          { type: 'flame', x: screenWidth * 3 + 1000, y: trapOffsetY(midY), width: 48, height: 64, damage: 40 },
+          { type: 'spike', x: screenWidth * 3 + 1400, y: trapOffsetY(groundY), width: 48, damage: 36 },
+          { type: 'flame', x: this.worldWidth - 400, y: trapOffsetY(topY), width: 48, height: 64, damage: 40 }
+        ]
+      }
+    ]
+  }
+
+  // 关卡6：机械要塞 - 复杂多层结构，多种移动平台组合
+  createLevel6Layout(screenWidth, groundY, midY, topY) {
+    const platformBaseWidth = 100
+    const createComplexGround = (startX, endX, segments) => {
+      const padding = 100
+      let currentX = startX + padding
+      const platforms = []
+      segments.forEach(segment => {
+        const scale = segment.scale || 2.5
+        const width = platformBaseWidth * scale
+        platforms.push({ x: currentX + width / 2, scale })
+        currentX += width + (segment.gap || 500) // 超大间隙，需要复杂移动平台组合
+      })
+      return platforms
+    }
+    const trapOffsetY = (y) => y - 12
+    const complexVerticalRange = 300
+    const complexHorizontalRange = 400
+    
+    return [
+      {
+        // 区域1（0-1280）
+        range: [0, screenWidth],
+        variant: 0,
+        ground: createComplexGround(0, screenWidth, [
+          { scale: 2.0 },
+          { scale: 2.0 },
+          { scale: 2.0 },
+          { scale: 2.0 },
+          { scale: 2.0 },
+          { scale: 2.0 }
+        ]),
+        mid: [
+          { x: 250, scale: 1.8 },
+          { x: 600, scale: 2.0 },
+          { x: 950, scale: 1.9 },
+          { x: 1200, scale: 1.8 }
+        ],
+        top: [
+          { x: 400, scale: 1.5 },
+          { x: 750, scale: 1.6 },
+          { x: 1100, scale: 1.5 },
+          { x: 1250, scale: 1.2 } // 死路平台：孤立在顶层
+        ],
+        movers: [
+          { x: 1200, layer: 'top', scale: 1.1, range: 200, speed: 70 } // 死路平台旁的移动平台，唯一逃脱方式
+        ]
+      },
+      {
+        // 区域2（1280-2560）
+        range: [screenWidth, screenWidth * 2],
+        variant: 1,
+        ground: createComplexGround(screenWidth, screenWidth * 2, [
+          { scale: 2.0 },
+          { scale: 2.0 },
+          { scale: 2.0 },
+          { scale: 2.0 },
+          { scale: 2.0 },
+          { scale: 2.0 }
+        ]),
+        mid: [
+          { x: screenWidth + 300, scale: 1.9 },
+          { x: screenWidth + 650, scale: 2.0 },
+          { x: screenWidth + 1000, scale: 1.8 },
+          { x: screenWidth + 1250, scale: 2.0 }
+        ],
+        top: [
+          { x: screenWidth + 450, scale: 1.6 },
+          { x: screenWidth + 800, scale: 1.5 },
+          { x: screenWidth + 1150, scale: 1.7 },
+          { x: screenWidth + 1300, scale: 1.2 } // 死路平台：孤立在顶层
+        ],
+        movers: [
+          { x: screenWidth + 1250, layer: 'top', scale: 1.1, range: 220, speed: 72 } // 死路平台旁的移动平台
+        ]
+      },
+      {
+        // 区域3（2560-3840）
+        range: [screenWidth * 2, screenWidth * 3],
+        variant: 2,
+        ground: createComplexGround(screenWidth * 2, screenWidth * 3, [
+          { scale: 2.0 },
+          { scale: 2.0 },
+          { scale: 2.0 },
+          { scale: 2.0 },
+          { scale: 2.0 },
+          { scale: 2.0 }
+        ]),
+        mid: [
+          { x: screenWidth * 2 + 350, scale: 2.0 },
+          { x: screenWidth * 2 + 700, scale: 1.9 },
+          { x: screenWidth * 2 + 1050, scale: 2.0 },
+          { x: screenWidth * 3 - 200, scale: 1.8 }
+        ],
+        top: [
+          { x: screenWidth * 2 + 500, scale: 1.6 },
+          { x: screenWidth * 2 + 900, scale: 1.5 },
+          { x: screenWidth * 3 - 200, scale: 1.7 },
+          { x: screenWidth * 2 + 1350, scale: 1.2 } // 死路平台：孤立在顶层
+        ],
+        special: [],
+        movers: [
+          // 自动生成的移动平台会在3200-3600空档生成（由LevelPatcher处理）
+          { x: screenWidth * 2 + 1300, layer: 'top', scale: 1.1, range: 240, speed: 75 } // 死路平台旁的移动平台
+        ]
+      },
+      {
+        range: [screenWidth * 3, this.worldWidth],
+        variant: 0,
+        ground: createComplexGround(screenWidth * 3, this.worldWidth, [
+          { scale: 2.8, gap: 720 },
+          { scale: 2.6, gap: 750 },
+          { scale: 2.9 }
+        ]),
+        mid: [
+          { x: screenWidth * 3 + 700, scale: 2.7 },
+          { x: screenWidth * 3 + 1100, scale: 2.9 }
+        ],
+        top: [
+          { x: screenWidth * 3 + 600, scale: 2.5 },
+          { x: screenWidth * 3 + 1000, scale: 2.8 },
+          { x: this.worldWidth - 200, scale: 2.6 },
+          { x: screenWidth * 3 + 1400, scale: 1.2 } // 死路平台：孤立在顶层
+        ],
+        movers: [
+          { x: screenWidth * 3 + 500, layer: 'ground', scale: 3.2, range: complexVerticalRange, speed: 78, vertical: true },
+          { x: screenWidth * 3 + 800, layer: 'ground', scale: 3.3, range: complexHorizontalRange, speed: 85 },
+          { x: screenWidth * 3 + 1050, layer: 'mid', scale: 2.6, range: complexVerticalRange, speed: 80, vertical: true },
+          { x: screenWidth * 3 + 1300, layer: 'ground', scale: 3.1, range: complexHorizontalRange, speed: 88 },
+          { x: this.worldWidth - 400, layer: 'top', scale: 2.4, range: 300, speed: 72 },
+          { x: this.worldWidth - 200, layer: 'ground', scale: 2.8, range: 320, speed: 75 },
+          { x: screenWidth * 3 + 1350, layer: 'top', scale: 1.1, range: 250, speed: 75 } // 死路平台旁的移动平台，唯一逃脱方式
+        ],
+        traps: [
+          { type: 'flame', x: screenWidth * 3 + 600, y: trapOffsetY(midY), width: 48, height: 64, damage: 48 },
+          { type: 'spike', x: screenWidth * 3 + 1000, y: trapOffsetY(groundY), width: 48, damage: 44 },
+          { type: 'flame', x: screenWidth * 3 + 1400, y: trapOffsetY(topY), width: 48, height: 64, damage: 48 },
+          { type: 'spike', x: screenWidth * 3 + 1700, y: trapOffsetY(groundY), width: 48, damage: 44 },
+          { type: 'flame', x: this.worldWidth - 500, y: trapOffsetY(midY), width: 48, height: 64, damage: 48 },
+          { type: 'spike', x: this.worldWidth - 300, y: trapOffsetY(groundY), width: 48, damage: 44 }
         ]
       }
     ]
@@ -1324,15 +3512,25 @@ export class GameScene extends Phaser.Scene {
     const checkpointPositions = this.getCheckpointPositions()
     
     checkpointPositions.forEach((pos, index) => {
-      // 确保位置在平台上
-      let spawnY = this.groundY - 20
-      const platform = this.getPlatformAt(pos.x, this.groundY)
-      if (platform) {
-        spawnY = this.getPlatformSurfaceY(platform) - 16
+      // 只允许放在连续的地面静态平台上
+      const stablePlatform = this.getStableGroundPlatform(pos.x, 220)
+      if (!stablePlatform) {
+        console.warn(`未找到连续地面平台可放置存档点，跳过 x=${pos.x}`)
+        return
       }
-      const checkpoint = new Checkpoint(this, pos.x, spawnY, index + 1)
+
+      const surfaceY = this.getPlatformSurfaceY(stablePlatform)
+      const halfWidth = (stablePlatform.displayWidth || stablePlatform.width || 100) / 2
+      const spawnX = Phaser.Math.Clamp(
+        pos.x,
+        stablePlatform.x - halfWidth + 16,
+        stablePlatform.x + halfWidth - 16
+      )
+      const spawnY = (surfaceY ?? (this.groundY - 20)) - 16
+
+      const checkpoint = new Checkpoint(this, spawnX, spawnY, index + 1)
       this.checkpoints.push(checkpoint)
-      
+
       // 设置碰撞检测（但不阻止玩家移动）
       this.physics.add.overlap(this.player, checkpoint)
     })
@@ -1357,19 +3555,40 @@ export class GameScene extends Phaser.Scene {
     // 第一区域的开始位置（玩家出生点附近）
     positions.push({ x: 300, y: this.groundY })
     
-    // 根据关卡ID和难度添加更多存档点
+    // 仅保留中段一个额外存档点
     const areaCount = this.levelConfig?.areaCount || AREA_CONFIG.TOTAL_AREAS || 6
     const areaWidth = AREA_CONFIG.AREA_WIDTH
-    
-    // 最多两个额外存档点：中段和BOSS前
-    const midAreaIndex = Math.max(1, Math.floor(areaCount / 2) - 1)
-    const midX = areaWidth * midAreaIndex + areaWidth * 0.5
-    positions.push({ x: midX, y: this.groundY })
-    
-    const bossAreaStart = areaWidth * (areaCount - 1)
-    positions.push({ x: bossAreaStart - areaWidth * 0.2, y: this.groundY })
+    if (areaCount > 1) {
+      const midAreaIndex = Math.max(1, Math.round(areaCount / 2))
+      const rawMidX = areaWidth * (midAreaIndex - 0.5)
+      const clampedMidX = Phaser.Math.Clamp(rawMidX, 600, this.worldWidth - 600)
+      positions.push({ x: clampedMidX, y: this.groundY })
+    }
     
     return positions
+  }
+
+  /**
+   * 查找指定x附近的连续地面静态平台（排除移动平台/孤立小台）
+   */
+  getStableGroundPlatform(targetX, searchRadius = 200) {
+    const staticPlatforms = this.getStaticPlatforms()
+    const groundPlatforms = staticPlatforms.filter(p => Math.abs(p.y - this.groundY) < 10)
+    if (!groundPlatforms.length) return null
+
+    const candidates = groundPlatforms
+      .map(p => {
+        const bounds = this.getPlatformBounds(p)
+        if (!bounds) return null
+        const width = bounds.width || 0
+        const distance = Math.abs(bounds.centerX - targetX)
+        return { p, bounds, width, distance }
+      })
+      .filter(e => e && e.width >= 120 && e.distance <= searchRadius)
+      .sort((a, b) => a.distance - b.distance || b.width - a.width)
+
+    if (!candidates.length) return null
+    return candidates[0].p
   }
   
   restoreCheckpointState(checkpointData) {
@@ -1444,27 +3663,41 @@ export class GameScene extends Phaser.Scene {
     }
     const depthBase = -20 + variantIndex
     
-    for (let x = startX + 180; x < endX; x += Phaser.Math.Between(280, 420)) {
+    const placeOnGround = (sprite, baseY = 640, jitter = 6) => {
+      const platform = this.getPlatformAt(sprite.x, this.groundY, 80, 40)
+      if (platform) {
+        const surfaceY = this.getPlatformSurfaceY(platform)
+        sprite.y = surfaceY + (sprite.displayHeight / 2) - 2
+      } else {
+        sprite.y = baseY + Phaser.Math.Between(-jitter, jitter)
+      }
+    }
+
+    for (let x = startX + 180; x < endX; x += Phaser.Math.Between(320, 520)) {
       const tree = this.add.sprite(x, 640, textures.tree)
+      placeOnGround(tree, 640, 8)
       tree.setDepth(depthBase)
       tree.setScale(Phaser.Math.FloatBetween(0.9, 1.3))
     }
     
-    for (let x = startX + 140; x < endX; x += Phaser.Math.Between(200, 360)) {
+    for (let x = startX + 140; x < endX; x += Phaser.Math.Between(220, 380)) {
       const stone = this.add.sprite(x, 660, textures.stone)
+      placeOnGround(stone, 660, 6)
       stone.setDepth(depthBase - 1)
       stone.setScale(Phaser.Math.FloatBetween(0.6, 1.2))
     }
     
-    for (let x = startX + 80; x < endX; x += Phaser.Math.Between(140, 260)) {
+    for (let x = startX + 80; x < endX; x += Phaser.Math.Between(180, 280)) {
       const grass = this.add.sprite(x, 662, textures.grass)
+      placeOnGround(grass, 662, 4)
       grass.setDepth(depthBase)
       grass.setScale(Phaser.Math.FloatBetween(0.8, 1.4))
     }
 
     // 发光晶石
-    for (let x = startX + 220; x < endX; x += Phaser.Math.Between(360, 520)) {
+    for (let x = startX + 220; x < endX; x += Phaser.Math.Between(380, 540)) {
       const crystal = this.add.sprite(x, 640, textures.crystal)
+      placeOnGround(crystal, 640, 6)
       crystal.setDepth(depthBase + 1)
       crystal.setScale(Phaser.Math.FloatBetween(0.7, 1.2))
       this.tweens.add({
@@ -1480,10 +3713,14 @@ export class GameScene extends Phaser.Scene {
 
   getStaticPlatforms() {
     if (!this.platforms) return []
+    let allPlatforms = []
     if (typeof this.platforms.getChildren === 'function') {
-      return this.platforms.getChildren()
+      allPlatforms = this.platforms.getChildren()
+    } else {
+      allPlatforms = this.platforms.children?.entries || []
     }
-    return this.platforms.children?.entries || []
+    // 只返回可见的平台，避免空气墙
+    return allPlatforms.filter(platform => platform.visible && platform.alpha >= 0.1)
   }
   
   // 调试：列出所有平台位置（用于检查残留的空气墙）
@@ -1551,6 +3788,10 @@ export class GameScene extends Phaser.Scene {
 
   getPlatformBounds(platform) {
     if (!platform) return null
+    // 只返回可见平台的边界，避免空气墙
+    if (!platform.visible || platform.alpha < 0.1) {
+      return null
+    }
     const body = platform.body
     if (body) {
       const left = body.x
@@ -1593,6 +3834,8 @@ export class GameScene extends Phaser.Scene {
     const movingPlatforms = this.movingPlatforms?.getChildren ? this.movingPlatforms.getChildren() : []
     const platforms = [...staticPlatforms, ...movingPlatforms]
     for (const platform of platforms) {
+      // 只检测可见的平台，避免空气墙
+      if (!platform.visible || platform.alpha < 0.1) continue
       const bounds = this.getPlatformBounds(platform)
       if (!bounds) continue
       // 更严格的判定：玩家必须在平台上方，且X坐标在平台范围内
@@ -1712,6 +3955,19 @@ export class GameScene extends Phaser.Scene {
       return
     }
     enemy._rewardGranted = true
+    
+    // 如果是Boss，隐藏Boss血条并处理独特奖励
+    if (enemy.isBoss && this.ui && this.ui.currentBoss === enemy) {
+      this.hideBossHealthBar()
+      this.ui.currentBoss = null
+      
+      // 处理Boss独特奖励
+      const reward = this.getEnemyReward(enemy.type)
+      if (reward.uniqueReward) {
+        this.applyBossUniqueReward(reward.uniqueReward, enemy)
+      }
+    }
+    
     const reward = this.getEnemyReward(enemy.type)
     if (reward.gold || reward.exp) {
       const text = `+${reward.gold} 金币 · +${reward.exp} 经验`
@@ -1804,7 +4060,17 @@ export class GameScene extends Phaser.Scene {
     
     // 添加碰撞到平台
     if (this.platforms) {
-      this.physics.add.collider(orb, this.platforms)
+      // 使用回调过滤不可见平台，避免空气墙
+    this.physics.add.collider(
+      orb, 
+      this.platforms,
+      null,
+      (orb, platform) => {
+        // 只允许可见平台产生碰撞
+        return platform.visible && platform.alpha >= 0.1
+      },
+      this
+    )
     }
     
     // 添加浮动动画
@@ -1868,6 +4134,39 @@ export class GameScene extends Phaser.Scene {
     switch (type) {
       case ENEMY_TYPES.BOSS:
         return { gold: 35, exp: 45 }
+      case ENEMY_TYPES.BOSS_2: // 第2关Boss - 森林守护者
+        return { 
+          gold: 80, 
+          exp: 120,
+          uniqueReward: {
+            type: 'forest_blessing',
+            name: '森林祝福',
+            description: '永久增加10%生命恢复速度',
+            effect: { healthRegenPercent: 0.1 }
+          }
+        }
+      case ENEMY_TYPES.BOSS_4: // 第4关Boss - 冰霜领主
+        return { 
+          gold: 150, 
+          exp: 200,
+          uniqueReward: {
+            type: 'frost_essence',
+            name: '冰霜精华',
+            description: '永久增加15%防御力和5%伤害减免',
+            effect: { defensePercent: 0.15, damageReduction: 5 }
+          }
+        }
+      case ENEMY_TYPES.BOSS_6: // 第6关Boss - 机械暴君
+        return { 
+          gold: 250, 
+          exp: 350,
+          uniqueReward: {
+            type: 'mechanical_core',
+            name: '机械核心',
+            description: '永久增加20%攻击力和10%暴击率',
+            effect: { attackPercent: 0.2, critRate: 10 }
+          }
+        }
       case ENEMY_TYPES.ELITE:
         return { gold: 12, exp: 18 }
       case ENEMY_TYPES.TANK:
@@ -1972,7 +4271,8 @@ export class GameScene extends Phaser.Scene {
   isPositionReachable(x, y) {
     if (x < 120) return false
     const groundY = this.groundY
-    if (y > groundY + 80) return false
+    // 提高高度限制，允许在更高的平台上生成敌人，特别是BOSS
+    if (y > groundY + 200) return false
 
     // 直接基于现有平台和地面检测
     if (this.getPlatformAt(x, y + 10, 40, 40)) {
@@ -1993,10 +4293,14 @@ export class GameScene extends Phaser.Scene {
   isPointOnPlatform(x, y, toleranceX = 5, toleranceY = 10) {
     if (!this.platforms && !this.movingPlatforms) return false
     let onPlatform = false
-    const staticPlatforms = this.getStaticPlatforms()
-    const movingPlatforms = this.movingPlatforms?.getChildren ? this.movingPlatforms.getChildren() : []
+    const staticPlatforms = this.getStaticPlatforms() // 已经过滤了不可见平台
+    const allMovingPlatforms = this.movingPlatforms?.getChildren ? this.movingPlatforms.getChildren() : []
+    // 过滤移动平台中的不可见平台
+    const movingPlatforms = allMovingPlatforms.filter(platform => platform.visible && platform.alpha >= 0.1)
     const platforms = [...staticPlatforms, ...movingPlatforms]
     platforms.forEach(platform => {
+      // 双重检查（虽然已经过滤，但为了安全）
+      if (!platform.visible || platform.alpha < 0.1) return
       const bounds = this.getPlatformBounds(platform)
       if (!bounds) return
       if (
@@ -2012,11 +4316,17 @@ export class GameScene extends Phaser.Scene {
   }
   
   findNearestPlatformForEnemy(x, y) {
-    if (!this.platforms) return null
+    if (!this.platforms && !this.movingPlatforms) return null
     let nearestPlatform = null
     let nearestDistance = Infinity
-    const staticPlatforms = this.platforms?.children?.entries || []
-    staticPlatforms.forEach(platform => {
+    const staticPlatforms = this.getStaticPlatforms() // 使用过滤后的可见平台
+    const movingPlatforms = this.movingPlatforms?.getChildren ? this.movingPlatforms.getChildren() : []
+    const platforms = [
+      ...staticPlatforms,
+      ...movingPlatforms.filter(platform => platform.visible && platform.alpha >= 0.1)
+    ]
+    platforms.forEach(platform => {
+      if (!platform || !platform.visible || platform.alpha < 0.1) return
       const bounds = this.getPlatformBounds(platform)
       if (!bounds) return
       const platformCenterX = bounds.centerX
@@ -2028,6 +4338,36 @@ export class GameScene extends Phaser.Scene {
       }
     })
     return nearestPlatform
+  }
+
+  findPlatformCoveringX(x, areaLimits = null) {
+    const staticPlatforms = this.getStaticPlatforms()
+    const movingPlatforms = this.movingPlatforms?.getChildren ? this.movingPlatforms.getChildren() : []
+    const platforms = [
+      ...staticPlatforms,
+      ...movingPlatforms.filter(platform => platform.visible && platform.alpha >= 0.1)
+    ]
+    let bestPlatform = null
+    let smallestDistance = Infinity
+
+    platforms.forEach(platform => {
+      if (!platform || !platform.visible || platform.alpha < 0.1) return
+      const bounds = this.getPlatformBounds(platform)
+      if (!bounds) return
+      if (areaLimits?.minX !== undefined && bounds.right < areaLimits.minX) return
+      if (areaLimits?.maxX !== undefined && bounds.left > areaLimits.maxX) return
+      const horizontalDistance = x < bounds.left
+        ? bounds.left - x
+        : x > bounds.right
+          ? x - bounds.right
+          : 0
+      if (horizontalDistance < smallestDistance) {
+        smallestDistance = horizontalDistance
+        bestPlatform = platform
+      }
+    })
+
+    return bestPlatform
   }
 
   createEnemies() {
@@ -2055,7 +4395,7 @@ export class GameScene extends Phaser.Scene {
       }
     }
     
-    // 添加地面平台上的位置 - 增加密度
+    // 添加地面平台上的位置 - 增加密度，减少间距以生成更多敌人
     const staticPlatforms = this.getStaticPlatforms()
     const groundPlatforms = staticPlatforms.filter(p => 
       Math.abs(p.y - groundY) < 10 && p.x >= 180
@@ -2064,13 +4404,14 @@ export class GameScene extends Phaser.Scene {
       const bounds = this.getPlatformBounds(platform)
       if (!bounds) return
       const platformWidth = bounds.width
-      const spacing = Math.max(150, platformWidth / 5)
+      // 减少间距以生成更多敌人（从150改为80）
+      const spacing = Math.max(80, platformWidth / 6)
       for (let x = bounds.left + 100; x < bounds.right - 100; x += spacing) {
         recordPosition(platform, x, 60)
       }
     })
     
-    // 添加所有其他平台上的位置 - 确保上层平台也有敌人
+    // 添加所有其他平台上的位置 - 确保上层平台也有敌人，增加密度
     const otherPlatforms = staticPlatforms.filter(p => 
       Math.abs(p.y - groundY) >= 10 && p.x >= 180
     )
@@ -2078,9 +4419,24 @@ export class GameScene extends Phaser.Scene {
       const bounds = this.getPlatformBounds(platform)
       if (!bounds) return
       const platformWidth = bounds.width
-      const spacing = Math.max(120, platformWidth / 4)
+      // 减少间距以生成更多敌人（从120改为70）
+      const spacing = Math.max(70, platformWidth / 5)
       for (let x = bounds.left + 80; x < bounds.right - 80; x += spacing) {
         recordPosition(platform, x, 40)
+      }
+    })
+
+    const movingPlatforms = this.movingPlatforms?.getChildren ? this.movingPlatforms.getChildren() : []
+    movingPlatforms
+      .filter(platform => platform.visible && platform.alpha >= 0.1)
+      .forEach(platform => {
+        const bounds = this.getPlatformBounds(platform)
+        if (!bounds) return
+        const platformWidth = bounds.width
+        // 减少间距以生成更多敌人（从100改为60）
+        const spacing = Math.max(60, platformWidth / 4)
+        for (let x = bounds.left + 60; x < bounds.right - 60; x += spacing) {
+          recordPosition(platform, x, 30)
       }
     })
     
@@ -2091,39 +4447,104 @@ export class GameScene extends Phaser.Scene {
 
     // 按区域生成敌人
     const selectedPositions = []
+    const pickEvenSpread = (list, count) => {
+      if (!list || list.length === 0 || count <= 0) return []
+      const sorted = [...list].sort((a, b) => a.x - b.x)
+      const result = []
+      for (let i = 0; i < count; i++) {
+        const idx = Math.floor(((sorted.length - 1) * (i + 0.5)) / count)
+        result.push(sorted.splice(Math.min(idx, sorted.length - 1), 1)[0])
+      }
+      return result
+    }
     const playerStrength = this.runeSystem ? this.runeSystem.getPlayerStrength() : 0
-    const difficultyMultiplier = playerStrength > 4 ? 1.15 : playerStrength < 2 ? 0.9 : 1.0
+    // 减少敌人数量：基础乘数从1.8降低到1.2，并根据玩家强度微调
+    const difficultyMultiplier = Math.min(playerStrength > 4 ? 1.5 : playerStrength < 2 ? 1.0 : 1.2, 1.8)
     
+    const levelIdForSpawn = this.levelId || this.levelConfig?.id || 1
+    // 关卡总量控制：整体下调（第1关≤50，逐关递增，每关+12，上限130）
+    const levelTotalCap = Math.min(50 + (levelIdForSpawn - 1) * 12, 130)
+    let spawnedSoFar = 0
+    const typeUnlockLevel = {
+      [ENEMY_TYPES.ELITE]: 2,
+      [ENEMY_TYPES.ARCHER]: 3,
+      [ENEMY_TYPES.GHOST]: 4,
+      [ENEMY_TYPES.TANK]: 5,
+      [ENEMY_TYPES.HUNTER]: 4,
+      [ENEMY_TYPES.BOMBER]: 4,
+      [ENEMY_TYPES.SHIELDER]: 5,
+      [ENEMY_TYPES.BOSS_2]: 2,
+      [ENEMY_TYPES.BOSS_4]: 4,
+      [ENEMY_TYPES.BOSS_6]: 6
+    }
+
     for (let areaId = 1; areaId <= AREA_CONFIG.TOTAL_AREAS; areaId++) {
       const area = this.areaSystem.areas[areaId - 1]
       if (!area) continue
       
       // 获取该区域的敌人组合
-      const composition = this.areaSystem.getEnemyComposition(areaId)
-      if (!composition) continue
-      
-      // 计算该区域的敌人总数
-      let totalEnemies = 0
-      Object.values(composition).forEach(count => {
-        totalEnemies += count
-      })
-      
-      // 应用难度调整
-      totalEnemies = Math.floor(totalEnemies * difficultyMultiplier)
+      const baseComposition = this.areaSystem.getEnemyComposition(areaId)
+      if (!baseComposition) continue
+      // 逐关新增敌人种类：解锁后补充少量新怪，避免一开始全给
+      const composition = { ...baseComposition }
+      if (levelIdForSpawn >= 3 && !composition[ENEMY_TYPES.ARCHER]) composition[ENEMY_TYPES.ARCHER] = 2
+      if (levelIdForSpawn >= 4 && !composition[ENEMY_TYPES.GHOST]) composition[ENEMY_TYPES.GHOST] = 2
+      if (levelIdForSpawn >= 5 && !composition[ENEMY_TYPES.TANK]) composition[ENEMY_TYPES.TANK] = 1
+      if (levelIdForSpawn >= 4 && !composition[ENEMY_TYPES.HUNTER]) composition[ENEMY_TYPES.HUNTER] = 2
+      if (levelIdForSpawn >= 4 && !composition[ENEMY_TYPES.BOMBER]) composition[ENEMY_TYPES.BOMBER] = 2
+      if (levelIdForSpawn >= 5 && !composition[ENEMY_TYPES.SHIELDER]) composition[ENEMY_TYPES.SHIELDER] = 1
       
       // 获取该区域内的可用位置
       const areaPositions = reachablePositions.filter(pos => 
         pos.x >= area.startX && pos.x < area.endX
       )
       
-      // 打乱位置
-      const shuffledAreaPositions = Phaser.Utils.Array.Shuffle(areaPositions)
+      // 按层分类并均匀抽样，避免集中在区域前端，并保证中/上层需要跳跃
+      const layerBuckets = { ground: [], mid: [], top: [] }
+      areaPositions.forEach(pos => {
+        const delta = this.groundY - (pos.platformY || pos.y || 0)
+        const layer = delta < 40 ? 'ground' : delta < 200 ? 'mid' : 'top'
+        layerBuckets[layer].push(pos)
+      })
+      const totalRequested = Object.values(composition).reduce((s, c) => s + Math.floor(c * difficultyMultiplier), 0)
+      const targetMid = Math.min(Math.ceil(totalRequested * 0.35), layerBuckets.mid.length)
+      const targetTop = Math.min(Math.ceil(totalRequested * 0.25), layerBuckets.top.length)
+      const targetGround = Math.max(0, totalRequested - targetMid - targetTop)
       
+      const spreadPool = [
+        ...pickEvenSpread(layerBuckets.mid, targetMid),
+        ...pickEvenSpread(layerBuckets.top, targetTop),
+        ...pickEvenSpread(layerBuckets.ground, targetGround)
+      ]
+      const shuffledAreaPositions = Phaser.Utils.Array.Shuffle(spreadPool)
+      
+      // 区域密度从前到后递增；关卡难度随关卡号递增
+      const areaProgress = (areaId - 1) / Math.max(1, AREA_CONFIG.TOTAL_AREAS - 1) // 0..1
+      const tailBonus = Phaser.Math.Linear(1, 1.2, Math.max(0, areaProgress - 0.55) / 0.45) // 后半段微增
+      const areaDensity = Phaser.Math.Linear(0.5, 1.4, areaProgress) * tailBonus // 总体下调，后半段略多
+      const levelScale = Phaser.Math.Clamp(0.7 + (levelIdForSpawn - 1) * 0.14, 0.7, 1.6)
+
       // 生成敌人
       let positionIndex = 0
+      let areaTotalEnemies = 0
+      const remainingAreas = AREA_CONFIG.TOTAL_AREAS - areaId + 1
+      const remainingSlots = Math.max(0, levelTotalCap - spawnedSoFar)
+      const areaSoftCap = Math.max(2, Math.ceil(remainingSlots / remainingAreas))
+      let areaSpawned = 0
       Object.entries(composition).forEach(([enemyType, count]) => {
-        const adjustedCount = Math.floor(count * difficultyMultiplier)
+        // 关卡未解锁则跳过该敌人
+        const unlockLevel = typeUnlockLevel[enemyType] || 1
+        if (levelIdForSpawn < unlockLevel) return
+        const adjustedCount = Math.max(
+          1,
+          Math.floor(count * difficultyMultiplier * areaDensity * levelScale)
+        )
+        areaTotalEnemies += adjustedCount
+        
         for (let i = 0; i < adjustedCount && positionIndex < shuffledAreaPositions.length; i++) {
+          // 全局上限控制（尤其第1关<=60）
+          if (spawnedSoFar >= levelTotalCap) break
+          if (areaSpawned >= areaSoftCap) break
           const pos = shuffledAreaPositions[positionIndex]
           positionIndex++
           
@@ -2131,24 +4552,43 @@ export class GameScene extends Phaser.Scene {
             ...pos,
             type: enemyType
           })
+          spawnedSoFar++
+          areaSpawned++
         }
       })
       
+      // 使用计算得到的区域总敌人数量
+      const totalEnemies = areaTotalEnemies
+      
       // 如果位置不够，使用备用位置
-      if (positionIndex < totalEnemies) {
+      if (positionIndex < totalEnemies && spawnedSoFar < levelTotalCap) {
         const basePlatforms = groundPlatforms.length > 0 ? groundPlatforms : staticPlatforms
+        const fallbackPool = [
+          ...basePlatforms,
+          ...movingPlatforms.filter(platform => platform.visible && platform.alpha >= 0.1)
+        ].filter(Boolean)
         for (let i = positionIndex; i < totalEnemies; i++) {
-          const platform = basePlatforms[i % basePlatforms.length]
-          const bounds = this.getPlatformBounds(platform)
-          const safeLeft = Math.max(area.startX + 60, bounds ? bounds.left + 60 : 200)
-          const safeRight = Math.min(area.endX - 60, bounds ? bounds.right - 60 : this.worldWidth - 200)
+          if (spawnedSoFar >= levelTotalCap) break
+          const safeLeft = area.startX + 60
+          const safeRight = area.endX - 60
           const fallbackX = Phaser.Math.Clamp(
             safeLeft + Phaser.Math.Between(0, Math.max(60, safeRight - safeLeft)),
             area.startX + 60,
             area.endX - 60
           )
-          // 修复：如果 bounds 为 null，使用 groundY - 20 作为平台顶部（地面平台）
-          const fallbackTop = bounds ? bounds.top : (groundY - 20)
+          let supportPlatform = this.findPlatformCoveringX(fallbackX, { minX: area.startX, maxX: area.endX })
+          if (!supportPlatform && fallbackPool.length > 0) {
+            supportPlatform = fallbackPool[i % fallbackPool.length]
+          }
+          if (!supportPlatform) {
+            supportPlatform = this.findNearestPlatformForEnemy(fallbackX, groundY - 20)
+          }
+          const supportBounds = supportPlatform ? this.getPlatformBounds(supportPlatform) : null
+          if (!supportBounds) {
+            continue
+          }
+          const alignedX = Phaser.Math.Clamp(fallbackX, supportBounds.left + 40, supportBounds.right - 40)
+          const fallbackTop = supportBounds.top
           const fallbackY = fallbackTop - 20
           
           // 随机选择敌人类型
@@ -2156,15 +4596,18 @@ export class GameScene extends Phaser.Scene {
           const randomType = enemyTypes[Math.floor(Math.random() * enemyTypes.length)]
           
           selectedPositions.push({
-            x: fallbackX,
+            x: alignedX,
             y: fallbackY,
             platformTop: fallbackTop,
-            platformY: bounds ? bounds.centerY : groundY,
-            platformRef: platform,
+            platformY: supportBounds.centerY,
+            platformRef: supportPlatform,
             type: randomType
           })
+          spawnedSoFar++
         }
       }
+      
+      if (spawnedSoFar >= levelTotalCap) break
     }
 
     // 保存生成数据，便于后续按照存档点重生
@@ -2178,6 +4621,20 @@ export class GameScene extends Phaser.Scene {
       const enemy = this.spawnEnemyAtPosition(pos)
       if (enemy) {
         this.enemies.push(enemy)
+        // 如果是Boss，显示Boss血条并确保可见
+        if (enemy.isBoss) {
+          enemy.setVisible(true)
+          enemy.setActive(true)
+          if (enemy.type === ENEMY_TYPES.BOSS_2) {
+            enemy.setScale(1.8)
+          } else if (enemy.type === ENEMY_TYPES.BOSS_4) {
+            enemy.setScale(2.0)
+          } else if (enemy.type === ENEMY_TYPES.BOSS_6) {
+            enemy.setScale(2.2)
+          }
+          console.log(`Boss已生成: ${enemy.bossName || enemy.type} at (${Math.round(enemy.x)}, ${Math.round(enemy.y)})`)
+          this.showBossHealthBar(enemy)
+        }
       }
     })
     
@@ -2185,14 +4642,18 @@ export class GameScene extends Phaser.Scene {
     if (this.sessionRewards) {
       this.sessionRewards.enemies = 0
     }
+    
+    // 更新进度显示，使用实际生成的敌人数量
+    this.updateProgress()
   }
 
   spawnEnemyAtPosition(pos) {
     if (!pos) return null
-    // 计算敌人难度：关卡难度 + 玩家等级调整（每级+0.1，最多+2）
+    // 计算敌人难度：关卡难度 + 玩家等级调整（每级+0.15，最多+3）
     const playerLevel = this.playerData?.level || 1
     const levelDifficulty = this.levelConfig.difficulty || 1
-    const playerLevelBonus = Math.min((playerLevel - 1) * 0.1, 2.0) // 最多+2难度
+    // 增强等级影响：每级增加0.15难度，最多+3（之前是0.1和+2）
+    const playerLevelBonus = Math.min((playerLevel - 1) * 0.15, 3.0)
     const finalDifficulty = levelDifficulty + playerLevelBonus
     const enemy = new Enemy(this, pos.x, pos.y, pos.type, finalDifficulty)
     
@@ -2209,10 +4670,28 @@ export class GameScene extends Phaser.Scene {
     if (!enemy.isFlying) {
       enemy.body.setAllowGravity(true)
       enemy.body.setCollideWorldBounds(false)
-      // 先添加碰撞器，防止掉落
-      this.physics.add.collider(enemy, this.platforms, null, null, this)
+      // 先添加碰撞器，防止掉落，使用回调过滤不可见平台
+      this.physics.add.collider(
+        enemy, 
+        this.platforms, 
+        null,
+        (enemy, platform) => {
+          // 只允许可见平台产生碰撞，删除空气墙
+          return platform.visible && platform.alpha >= 0.1
+        },
+        this
+      )
       if (this.movingPlatforms) {
-        this.physics.add.collider(enemy, this.movingPlatforms, null, null, this)
+        this.physics.add.collider(
+          enemy, 
+          this.movingPlatforms, 
+          null,
+          (enemy, platform) => {
+            // 只允许可见移动平台产生碰撞
+            return platform.visible && platform.alpha >= 0.1
+          },
+          this
+        )
       }
     } else {
       enemy.body.setAllowGravity(false)
@@ -2222,6 +4701,19 @@ export class GameScene extends Phaser.Scene {
     // 根据平台表面重新定位，确保落在平台上方
     const bodyHeight = enemy.body?.height || enemy.height || 32
     let platformTop = pos.platformTop
+    const alignEnemyToPlatform = (platform) => {
+      if (!platform) return false
+      const bounds = this.getPlatformBounds(platform)
+      if (!bounds) return false
+      const clampedX = Phaser.Math.Clamp(enemy.x, bounds.left + 20, bounds.right - 20)
+      const newY = bounds.top - bodyHeight / 2
+      enemy.setX(clampedX)
+      enemy.setY(newY)
+      if (enemy.body) {
+        enemy.body.updateFromGameObject()
+      }
+      return true
+    }
     
     // 如果 platformTop 未定义，尝试从 platformRef 获取
     if (platformTop === undefined || platformTop === null) {
@@ -2276,14 +4768,16 @@ export class GameScene extends Phaser.Scene {
       if (!this.isPointOnPlatform(enemy.x, footY, 10, 15)) {
         // 找到最近的平台并调整位置
         const nearestPlatform = this.findNearestPlatformForEnemy(enemy.x, enemy.y)
-        if (nearestPlatform) {
-          const surfaceY = this.getPlatformSurfaceY(nearestPlatform)
-          if (surfaceY !== null) {
-            enemy.setY(surfaceY - bodyHeight / 2)
+        if (!alignEnemyToPlatform(nearestPlatform)) {
+          enemy.setY(this.groundY - bodyHeight / 2 - 20)
             enemy.body.updateFromGameObject()
           }
-        } else {
-          // 如果找不到平台，放到地面上
+      }
+      // 再做一次更严格的校验：如果脚下仍然没有平台，尝试重新对齐
+      const finalFootY = enemy.y + bodyHeight / 2 + 5
+      if (!this.isPointOnPlatform(enemy.x, finalFootY, 12, 18)) {
+        const nearestPlatform = this.findNearestPlatformForEnemy(enemy.x, enemy.y + bodyHeight)
+        if (!alignEnemyToPlatform(nearestPlatform)) {
           enemy.setY(this.groundY - bodyHeight / 2 - 20)
           enemy.body.updateFromGameObject()
         }
@@ -2299,16 +4793,10 @@ export class GameScene extends Phaser.Scene {
         if (enemy.y > deathY) {
           // 如果掉出边界，重新定位到最近的平台，而不是死亡
           const nearestPlatform = this.findNearestPlatformForEnemy(enemy.x, enemy.y)
-          if (nearestPlatform) {
-            const surfaceY = this.getPlatformSurfaceY(nearestPlatform)
-            if (surfaceY !== null) {
-              enemy.setY(surfaceY - (enemy.body?.height || enemy.height || 32) / 2)
-              enemy.body.updateFromGameObject()
-              // 重置速度
+          if (nearestPlatform && alignEnemyToPlatform(nearestPlatform)) {
               if (enemy.body) {
                 enemy.body.setVelocityY(0)
                 enemy.body.setVelocityX(0)
-              }
             }
           }
         } else {
@@ -2316,13 +4804,7 @@ export class GameScene extends Phaser.Scene {
           const footY = enemy.y + (enemy.body?.height || enemy.height || 32) / 2 + 5
           if (!this.isPointOnPlatform(enemy.x, footY, 10, 15)) {
             const nearestPlatform = this.findNearestPlatformForEnemy(enemy.x, enemy.y)
-            if (nearestPlatform) {
-              const surfaceY = this.getPlatformSurfaceY(nearestPlatform)
-              if (surfaceY !== null) {
-                enemy.setY(surfaceY - (enemy.body?.height || enemy.height || 32) / 2)
-                enemy.body.updateFromGameObject()
-              }
-            }
+            alignEnemyToPlatform(nearestPlatform)
           }
         }
       }
@@ -2354,11 +4836,32 @@ export class GameScene extends Phaser.Scene {
     })
     this.enemies = []
     
-    // 仅重生存档点之后的敌人
+    // 仅重生存档点之后的敌人（增加少量缓冲，避免刚好在存档点左侧的敌人被遗漏）
     this.enemySpawnData
-      .filter(pos => pos.x >= boundary)
+      .filter(pos => pos.x >= boundary - 80)
       .forEach(pos => {
-        const enemy = this.spawnEnemyAtPosition(pos)
+        const spawnPos = { ...pos }
+        // 防御性修正：如果原始y过高（明显在半空），强行对齐到平台表面
+        if (!spawnPos.platformTop || spawnPos.y > this.groundY - 10) {
+          const tmpEnemy = new Enemy(this, spawnPos.x, spawnPos.y, spawnPos.type || ENEMY_TYPES.NORMAL, 1)
+          const bodyHeight = tmpEnemy.body?.height || tmpEnemy.height || 32
+          let platformTop = spawnPos.platformTop
+          if (this.getPlatformUnderEnemy) {
+            const platform = this.getPlatformUnderEnemy(tmpEnemy)
+            if (platform && this.getPlatformBounds) {
+              const bounds = this.getPlatformBounds(platform)
+              if (bounds) {
+                platformTop = bounds.top
+              }
+            }
+          }
+          if (!platformTop) {
+            platformTop = this.groundY - 20
+          }
+          spawnPos.y = platformTop - bodyHeight / 2
+          tmpEnemy.destroy()
+        }
+        const enemy = this.spawnEnemyAtPosition(spawnPos)
         if (enemy) {
           this.enemies.push(enemy)
         }
@@ -2453,7 +4956,17 @@ export class GameScene extends Phaser.Scene {
       
       const item = new Item(this, pos.x, pos.y, selectedType)
       item.baseY = pos.y // 保存初始Y坐标用于浮动动画
-      this.physics.add.collider(item, this.platforms)
+      // 使用回调过滤不可见平台，避免空气墙
+      this.physics.add.collider(
+        item, 
+        this.platforms,
+        null,
+        (item, platform) => {
+          // 只允许可见平台产生碰撞
+          return platform.visible && platform.alpha >= 0.1
+        },
+        this
+      )
       this.items.push(item)
     }
   }
@@ -2633,6 +5146,39 @@ export class GameScene extends Phaser.Scene {
     leftPanel.lineStyle(1.5, theme.accent, 0.7)
     leftPanel.strokeRoundedRect(leftPanelX, leftPanelY, leftPanelWidth, leftPanelHeight, 6)
     
+    // Boss血条（屏幕中间正上方）
+    const bossHealthBarWidth = 400
+    const bossHealthBarHeight = 40
+    const bossHealthBarX = this.cameras.main.width / 2 - bossHealthBarWidth / 2
+    const bossHealthBarY = 20
+    
+    const bossHealthBg = this.add.graphics().setScrollFactor(0).setDepth(1004)
+    const bossHealthFill = this.add.graphics().setScrollFactor(0).setDepth(1005)
+    const bossNameText = this.add.text(this.cameras.main.width / 2, bossHealthBarY - 5, '', {
+      fontSize: '18px',
+      fill: '#ffd700',
+      fontFamily: '"Microsoft YaHei", "SimHei", "SimSun", "Arial Unicode MS", sans-serif',
+      fontStyle: 'bold',
+      stroke: '#000000',
+      strokeThickness: 3,
+      resolution: 3
+    }).setScrollFactor(0).setDepth(1006).setOrigin(0.5, 1)
+    const bossHealthText = this.add.text(this.cameras.main.width / 2, bossHealthBarY + bossHealthBarHeight / 2, '', {
+      fontSize: '16px',
+      fill: '#ffffff',
+      fontFamily: '"Microsoft YaHei", "SimHei", "SimSun", "Arial Unicode MS", sans-serif',
+      fontStyle: 'bold',
+      stroke: '#000000',
+      strokeThickness: 2,
+      resolution: 3
+    }).setScrollFactor(0).setDepth(1006).setOrigin(0.5, 0.5)
+    
+    // 初始隐藏Boss血条
+    bossHealthBg.setVisible(false)
+    bossHealthFill.setVisible(false)
+    bossNameText.setVisible(false)
+    bossHealthText.setVisible(false)
+    
     this.ui = {
       panel: leftPanel,
       healthBg,
@@ -2648,7 +5194,12 @@ export class GameScene extends Phaser.Scene {
       healthIcon,
       progressBg,
       progressFill,
-      progressText
+      progressText,
+      bossHealthBg,
+      bossHealthFill,
+      bossNameText,
+      bossHealthText,
+      currentBoss: null // 当前Boss引用
     }
     this.updateUI()
     this.updateWeaponUI()
@@ -2718,12 +5269,11 @@ export class GameScene extends Phaser.Scene {
   updateProgress() {
     if (!this.ui || !this.ui.progressFill || !this.ui.progressText) return
     
-    // 计算敌人击败进度
-    const totalEnemies = this.levelConfig.enemyCount || 10
+    // 计算敌人击败进度（用存活数反推，避免莫名其妙自增）
+    const totalEnemies = this.enemySpawnData?.length || this.enemies.length
     const activeEnemies = this.enemies.filter(e => e && e.active && !e.isDead).length
-    // 使用sessionRewards.enemies作为击败数量，确保不会出现负数
-    const defeatedEnemies = Math.max(0, Math.min(this.sessionRewards?.enemies || 0, totalEnemies))
-    const progressPercent = Math.min(1, Math.max(0, defeatedEnemies / totalEnemies))
+    const defeatedEnemies = Math.max(0, totalEnemies - activeEnemies)
+    const progressPercent = totalEnemies > 0 ? Math.min(1, defeatedEnemies / totalEnemies) : 1
     
     // 更新进度条 (面板宽度360 - 左右边距36 = 324)
     const progressBarWidth = 324
@@ -2744,6 +5294,152 @@ export class GameScene extends Phaser.Scene {
     } else {
       this.ui.progressFill.setFillStyle(0xffaa00) // 橙色 - 未过半
     }
+  }
+
+  // 显示Boss血条
+  showBossHealthBar(boss) {
+    if (!this.ui || !boss || !boss.isBoss) return
+    this.ui.currentBoss = boss
+    this.ui.bossHealthBg.setVisible(true)
+    this.ui.bossHealthFill.setVisible(true)
+    this.ui.bossNameText.setVisible(true)
+    this.ui.bossHealthText.setVisible(true)
+    if (boss.bossName) {
+      this.ui.bossNameText.setText(boss.bossName)
+    }
+    this.updateBossHealthBar(boss)
+  }
+  
+  // 隐藏Boss血条
+  hideBossHealthBar() {
+    if (!this.ui) return
+    this.ui.bossHealthBg.setVisible(false)
+    this.ui.bossHealthFill.setVisible(false)
+    this.ui.bossNameText.setVisible(false)
+    this.ui.bossHealthText.setVisible(false)
+  }
+  
+  // 更新Boss血条
+  updateBossHealthBar(boss) {
+    if (!this.ui || !boss || !boss.isBoss || !boss.active || boss.isDead) {
+      this.hideBossHealthBar()
+      return
+    }
+    
+    const bossHealthBarWidth = 400
+    const bossHealthBarHeight = 40
+    const bossHealthBarX = this.cameras.main.width / 2 - bossHealthBarWidth / 2
+    const bossHealthBarY = 20
+    
+    const healthPercent = Phaser.Math.Clamp(boss.health / boss.maxHealth, 0, 1)
+    
+    // 绘制背景
+    this.ui.bossHealthBg.clear()
+    this.ui.bossHealthBg.fillStyle(0x1a1a2e, 0.95)
+    this.ui.bossHealthBg.fillRoundedRect(bossHealthBarX, bossHealthBarY, bossHealthBarWidth, bossHealthBarHeight, 8)
+    this.ui.bossHealthBg.lineStyle(3, 0xffffff, 0.8)
+    this.ui.bossHealthBg.strokeRoundedRect(bossHealthBarX, bossHealthBarY, bossHealthBarWidth, bossHealthBarHeight, 8)
+    
+    // 绘制血条
+    this.ui.bossHealthFill.clear()
+    let healthColor = 0xff0000 // 红色
+    if (healthPercent > 0.5) {
+      healthColor = 0x00ff00 // 绿色
+    } else if (healthPercent > 0.25) {
+      healthColor = 0xffaa00 // 橙色
+    }
+    this.ui.bossHealthFill.fillStyle(healthColor, 1.0)
+    this.ui.bossHealthFill.fillRoundedRect(
+      bossHealthBarX + 4, 
+      bossHealthBarY + 4, 
+      (bossHealthBarWidth - 8) * healthPercent, 
+      bossHealthBarHeight - 8, 
+      6
+    )
+    
+    // 更新血条文本
+    const currentHealth = Math.ceil(boss.health)
+    const maxHealth = Math.ceil(boss.maxHealth)
+    this.ui.bossHealthText.setText(`${currentHealth} / ${maxHealth}`)
+  }
+  
+  // 应用Boss独特奖励
+  applyBossUniqueReward(reward, boss) {
+    if (!reward || !this.playerData) return
+    
+    // 保存到playerData的bossRewards数组
+    if (!this.playerData.bossRewards) {
+      this.playerData.bossRewards = []
+    }
+    
+    // 检查是否已经获得过这个奖励
+    const alreadyHasReward = this.playerData.bossRewards.some(r => r.type === reward.type)
+    if (alreadyHasReward) {
+      this.showFloatingText(boss.x, boss.y - 50, '已获得过此奖励', 0xffff00)
+      return
+    }
+    
+    // 添加奖励
+    this.playerData.bossRewards.push({
+      type: reward.type,
+      name: reward.name,
+      description: reward.description,
+      effect: reward.effect
+    })
+    
+    // 应用效果
+    if (reward.effect) {
+      if (reward.effect.healthRegenPercent) {
+        // 生命恢复速度加成（在玩家更新中应用）
+        if (!this.playerData.bossRewardEffects) {
+          this.playerData.bossRewardEffects = {}
+        }
+        this.playerData.bossRewardEffects.healthRegenPercent = 
+          (this.playerData.bossRewardEffects.healthRegenPercent || 0) + reward.effect.healthRegenPercent
+      }
+      if (reward.effect.defensePercent) {
+        if (!this.playerData.bossRewardEffects) {
+          this.playerData.bossRewardEffects = {}
+        }
+        this.playerData.bossRewardEffects.defensePercent = 
+          (this.playerData.bossRewardEffects.defensePercent || 0) + reward.effect.defensePercent
+        const defenseBonus = Math.floor((this.playerData.defense || 5) * reward.effect.defensePercent)
+        this.playerData.defense = (this.playerData.defense || 5) + defenseBonus
+      }
+      if (reward.effect.damageReduction) {
+        if (!this.playerData.bossRewardEffects) {
+          this.playerData.bossRewardEffects = {}
+        }
+        this.playerData.bossRewardEffects.damageReduction = 
+          (this.playerData.bossRewardEffects.damageReduction || 0) + reward.effect.damageReduction
+      }
+      if (reward.effect.attackPercent) {
+        if (!this.playerData.bossRewardEffects) {
+          this.playerData.bossRewardEffects = {}
+        }
+        this.playerData.bossRewardEffects.attackPercent = 
+          (this.playerData.bossRewardEffects.attackPercent || 0) + reward.effect.attackPercent
+        const attackBonus = Math.floor((this.playerData.attack || 10) * reward.effect.attackPercent)
+        this.playerData.attack = (this.playerData.attack || 10) + attackBonus
+      }
+      if (reward.effect.critRate) {
+        this.playerData.critRate = (this.playerData.critRate || 5) + reward.effect.critRate
+      }
+    }
+    
+    // 保存到本地存储
+    if (window.authService && window.authService.saveGameData) {
+      window.authService.saveGameData(this.playerData)
+    } else {
+      localStorage.setItem('playerData', JSON.stringify(this.playerData))
+    }
+    
+    // 显示奖励提示
+    const rewardText = `获得独特奖励：${reward.name}\n${reward.description}`
+    this.showFloatingText(boss.x, boss.y - 50, rewardText, 0xffd700, 3000)
+    
+    // 播放奖励音效（如果有）
+    console.log(`Boss奖励已应用: ${reward.name}`)
   }
 
   setObjective(text, color = '#ffffff') {
@@ -3120,6 +5816,16 @@ export class GameScene extends Phaser.Scene {
       return
     }
     
+    // 定期自动清理空气墙（每5秒检查一次）
+    if (!this.lastAirWallCleanup) {
+      this.lastAirWallCleanup = 0
+    }
+    this.lastAirWallCleanup++
+    if (this.lastAirWallCleanup >= 300) { // 大约5秒（60fps * 5）
+      this.lastAirWallCleanup = 0
+      this.cleanupAllAirWalls()
+    }
+    
     // 处理T键打开属性页面
     if (this.attributesKey && Phaser.Input.Keyboard.JustDown(this.attributesKey)) {
       this.scene.pause()
@@ -3127,10 +5833,19 @@ export class GameScene extends Phaser.Scene {
       window.dispatchEvent(openAttributesEvent)
       return
     }
+
+    // 调试：切换坐标显示（仅测试用）
+    if (this.debugCoordKey && Phaser.Input.Keyboard.JustDown(this.debugCoordKey)) {
+      this.toggleDebugCoords()
+    }
     
     // 检查暂停键
     if (this.pauseKey && Phaser.Input.Keyboard.JustDown(this.pauseKey)) {
       this.togglePause()
+    }
+    // 切换飞行模式
+    if (this.flightToggleKey && Phaser.Input.Keyboard.JustDown(this.flightToggleKey)) {
+      this.setFlightMode(!this.flightMode)
     }
     
     if (this.isPaused) return
@@ -3153,6 +5868,17 @@ export class GameScene extends Phaser.Scene {
     if (!this.player || !this.player.active || this.player._isDying || !this.player.body) {
       return
     }
+
+    // 冻结状态：只更新计时，禁止输入
+    const deltaTime = this.game.loop.delta || 16
+    if (this.player.updateFreeze) {
+      this.player.updateFreeze(deltaTime)
+    }
+    if (this.player.isFrozen) {
+      this.player.body.setVelocityX(0)
+      this.player.stop()
+      return
+    }
     
     const leftPressed = this.cursors.left.isDown || this.wasd.left.isDown
     const rightPressed = this.cursors.right.isDown || this.wasd.right.isDown
@@ -3166,16 +5892,33 @@ export class GameScene extends Phaser.Scene {
       this.player.stop()
     }
 
-    // 跳跃 - 支持空格和W键
-    // 改进跳跃检测：不仅检查touching.down，还检查blocked.down，确保能正常跳跃
+    // 飞行/跳跃逻辑
     const jumpPressed = (this.spaceKey && Phaser.Input.Keyboard.JustDown(this.spaceKey)) || 
                        (this.wasd?.up && Phaser.Input.Keyboard.JustDown(this.wasd.up))
-    if (jumpPressed) {
+    const ascendHeld = this.wasd?.up?.isDown || false
+    const descendHeld = this.wasd?.down?.isDown || false
+
+    if (this.flightMode) {
+      // 禁用重力，使用上下控制
       const body = this.player.body
-      // 检查是否在地面上：touching.down 或 blocked.down，且不在穿透平台状态
-      const canJump = (body.touching?.down || body.blocked?.down) && !this.playerDroppingState
-      if (canJump) {
-        this.player.jump()
+      body.setAllowGravity(false)
+      const flySpeed = 240
+      if (ascendHeld) {
+        body.setVelocityY(-flySpeed)
+      } else if (descendHeld) {
+        body.setVelocityY(flySpeed)
+      } else {
+        body.setVelocityY(0)
+      }
+      // 仍然允许左右移动（上方已处理）
+    } else {
+      // 常规跳跃
+      if (jumpPressed) {
+        const body = this.player.body
+        const canJump = (body.touching?.down || body.blocked?.down) && !this.playerDroppingState
+        if (canJump) {
+          this.player.jump()
+        }
       }
     }
 
@@ -3196,6 +5939,51 @@ export class GameScene extends Phaser.Scene {
       this.player.performAttack()
       if (this.weapon) {
         this.weapon.attack(this.enemies)
+      }
+    }
+
+    // 显示坐标 - 按C键在控制台显示当前坐标
+    if (this.coordKey && Phaser.Input.Keyboard.JustDown(this.coordKey)) {
+      if (this.player && this.player.body) {
+        const x = Math.round(this.player.x)
+        const y = Math.round(this.player.y)
+        const bodyX = Math.round(this.player.body.x)
+        const bodyY = Math.round(this.player.body.y)
+        const velocityX = Math.round(this.player.body.velocity.x)
+        const velocityY = Math.round(this.player.body.velocity.y)
+        console.log(`=== 玩家坐标信息 ===`)
+        console.log(`位置 (player.x/y): (${x}, ${y})`)
+        console.log(`物理体位置 (body.x/y): (${bodyX}, ${bodyY})`)
+        console.log(`速度 (vx, vy): (${velocityX}, ${velocityY})`)
+        console.log(`关卡: ${this.levelId} - ${this.levelConfig?.name || ''}`)
+        console.log(`世界大小: ${this.worldWidth} x ${this.worldHeight}`)
+        console.log(`相机位置: (${Math.round(this.cameras.main.x)}, ${Math.round(this.cameras.main.y)})`)
+        
+        // 检查玩家位置附近的平台
+        const platformAtPlayer = this.getPlatformAt(x, y, 50, 50)
+        if (platformAtPlayer) {
+          const bounds = this.getPlatformBounds(platformAtPlayer)
+          console.log(`附近平台: x=${platformAtPlayer.x}, y=${platformAtPlayer.y}, visible=${platformAtPlayer.visible}, alpha=${platformAtPlayer.alpha}`)
+          console.log(`平台范围: [${bounds?.left}, ${bounds?.right}], [${bounds?.top}, ${bounds?.bottom}]`)
+        } else {
+          console.log(`附近无可见平台`)
+        }
+      }
+    }
+
+    // 更新调试坐标文本
+    if (this.debugCoordsEnabled && this.debugCoordsText && this.player) {
+      this.debugCoordsText.setText(`x:${Math.round(this.player.x)} y:${Math.round(this.player.y)}`)
+      this.debugCoordsText.setPosition(this.player.x + 20, this.player.y - 40)
+    }
+
+    // 检查空气墙 - 按V键检查当前位置附近的空气墙并自动清理
+    if (this.checkAirWallKey && Phaser.Input.Keyboard.JustDown(this.checkAirWallKey)) {
+      if (this.player && this.player.body) {
+        const x = Math.round(this.player.x)
+        const y = Math.round(this.player.y)
+        // 使用强制清理，检查所有类型的碰撞体
+        this.forceRemoveCollidersAt(x, y, 60)
       }
     }
 
@@ -3367,6 +6155,11 @@ export class GameScene extends Phaser.Scene {
           }
         }
         enemy.update(this.player, delta)
+      
+      // 如果是Boss，更新Boss血条
+      if (enemy.isBoss && enemy.active && !enemy.isDead) {
+        this.updateBossHealthBar(enemy)
+      }
         // 更新冰冻状态
         if (enemy.updateFreeze) {
           enemy.updateFreeze(delta)
@@ -3589,6 +6382,9 @@ export class GameScene extends Phaser.Scene {
       }
     }
 
+    // 动态兜底：如果玩家前方/脚下缺少地面路段，自动补一条
+    this.ensureGroundAhead()
+
     // 只在需要时更新UI（每0.1秒或生命值变化时）
     this.updateUI()
   }
@@ -3598,10 +6394,21 @@ export class GameScene extends Phaser.Scene {
     const platforms = this.movingPlatforms.getChildren()
     platforms.forEach(platform => {
       if (!platform?.body) return
+      
+      if (platform.isVertical) {
+        // 垂直移动：上下往返
+        if (platform.minY !== undefined && platform.y <= platform.minY && platform.body.velocity.y < 0) {
+          platform.body.setVelocityY(Math.abs(platform.body.velocity.y))
+        } else if (platform.maxY !== undefined && platform.y >= platform.maxY && platform.body.velocity.y > 0) {
+          platform.body.setVelocityY(-Math.abs(platform.body.velocity.y))
+        }
+      } else {
+        // 水平移动：左右往返
       if (platform.minX !== undefined && platform.x <= platform.minX && platform.body.velocity.x < 0) {
         platform.body.setVelocityX(Math.abs(platform.body.velocity.x))
       } else if (platform.maxX !== undefined && platform.x >= platform.maxX && platform.body.velocity.x > 0) {
         platform.body.setVelocityX(-Math.abs(platform.body.velocity.x))
+        }
       }
     })
   }
@@ -3688,7 +6495,90 @@ export class GameScene extends Phaser.Scene {
     const activeEnemies = this.enemies.filter(e => e && e.active && e.x > playerX)
     return activeEnemies.length > 0
   }
-  
+
+  // 实时检查玩家附近是否存在地面平台，若缺失则立即补齐，避免断路
+  ensureGroundAhead() {
+    if (!this.player || !this.platforms) return
+
+    const groundY = this.groundY
+    const viewStart = Math.max(0, this.player.x - 240)
+    const viewEnd = this.player.x + 480
+    const segmentSize = 160
+    const children = this.platforms.getChildren ? this.platforms.getChildren() : []
+
+    // 判断可用的地面平台
+    const hasGround = (start, end) => {
+      return children.some(p => {
+        if (!p || !p.active || !p.visible || p.alpha < 0.1) return false
+        const withinY = Math.abs(p.y - groundY) <= 6
+        const halfW = (p.displayWidth || 100) / 2
+        const left = p.x - halfW
+        const right = p.x + halfW
+        const overlaps = right > start && left < end
+        return withinY && overlaps
+      })
+    }
+
+    for (let segStart = viewStart; segStart < viewEnd; segStart += segmentSize) {
+      const segEnd = segStart + segmentSize
+      const segKey = Math.floor(segStart / segmentSize)
+      if (this.gapPatches.has(segKey)) continue
+
+      if (!hasGround(segStart, segEnd)) {
+        // 补齐一段安全地面
+        const centerX = segStart + segmentSize / 2
+        const scale = 2.8
+        this.spawnForcedPlatform(centerX, groundY, scale)
+        this.gapPatches.add(segKey)
+      }
+    }
+  }
+
+  // 生成强制主路平台，保证可见、保留，并标记为强制
+  spawnForcedPlatform(x, y, scale = 2.8) {
+    const p = this.spawnPlatform(x, y, scale, 1, 0)
+    if (!p) return null
+    p.setVisible(true)
+    p.setAlpha(1)
+    p._forcedGround = true
+    return p
+  }
+
+  // 创建三层强制主路（地面/中层/顶层）
+  createForcedMainPaths(startX, endX) {
+    const groundY = this.groundY
+    const midY = groundY - 180
+    const topY = groundY - 330
+    const safeStart = Math.max(0, startX)
+    const safeEnd = Math.max(safeStart, endX)
+
+    // Ground: 保持连续，确保主线路径可达
+    const groundStep = 120
+    for (let x = safeStart; x <= safeEnd; x += groundStep) {
+      this.spawnForcedPlatform(x, groundY, 2.8)
+    }
+
+    // Mid: 交替留空，强制玩家跳跃
+    const midStep = 210
+    for (let x = safeStart, i = 0; x <= safeEnd; x += midStep, i++) {
+      // 两段平台 + 一段空隙 的节奏
+      if (i % 3 !== 2) {
+        const jitter = Phaser.Math.Between(-14, 14)
+        this.spawnForcedPlatform(x + jitter, midY, 1.9)
+      }
+    }
+
+    // Top: 更疏，更多空隙，必须跳跃
+    const topStep = 240
+    for (let x = safeStart, i = 0; x <= safeEnd; x += topStep, i++) {
+      // 三段平台 + 一段空隙 的节奏
+      if (i % 4 !== 3) {
+        const jitter = Phaser.Math.Between(-18, 18)
+        this.spawnForcedPlatform(x + jitter, topY, 1.6)
+      }
+    }
+  }
+
   // 已移除updateMaxPlayerX - 不再限制玩家移动
   
   // 创建传送门
@@ -3696,8 +6586,15 @@ export class GameScene extends Phaser.Scene {
     // 确保传送门在可到达的地面平台上（最后一个区域的地面平台）
     const screenWidth = this.sectionWidth || 1280
     const groundY = this.groundY // 地面Y坐标 (680)
+    // 如果没有地面平台，触发关卡修补兜底
+    let groundPlatforms = this.getGroundPlatforms()
+    if (groundPlatforms.length === 0 && this.levelPatcher) {
+      console.warn('[GameScene] 未找到地面平台，触发LevelPatcher兜底生成')
+      this.levelPatcher.generateBasicPlatforms(this.levelId)
+      groundPlatforms = this.getGroundPlatforms()
+    }
     // 找到最后一个地面平台（区域5的地面平台）
-    const lastGroundPlatform = this.getGroundPlatforms()
+    const lastGroundPlatform = groundPlatforms
       .filter(p => p.x >= this.worldWidth - screenWidth)
       .sort((a, b) => b.x - a.x)[0] // 找到最右侧的地面平台
     
@@ -3848,6 +6745,10 @@ export class GameScene extends Phaser.Scene {
       ease: 'Sine.easeInOut'
     })
     
+    // 确保传送门前可达：填平最后一段落点，并清理传送门后的内容
+    this.ensurePortalReachable(portalX, portalY)
+    this.trimAfterPortal(portalX)
+
     this.portal = {
       x: portalX,
       y: portalY,
@@ -5292,6 +8193,14 @@ export class GameScene extends Phaser.Scene {
     this.isPaused = false
     this.overlayLock = false
     this.playerDroppingState = false
+
+    // 复活时清空本局收益与击杀数，并回滚到关卡初始资源
+    this.playerData.gold = this.initialGold || 0
+    this.playerData.exp = this.initialExp || 0
+    this.sessionRewards = { gold: 0, exp: 0, enemies: 0, unlockedItems: [] }
+    if (this.playerData && this.playerData.enemiesDefeated !== undefined) {
+      this.playerData.enemiesDefeated = 0
+    }
     
     // 立即重置传送门状态，防止错误提示进入下一关
     if (this.portal) {
@@ -5325,6 +8234,10 @@ export class GameScene extends Phaser.Scene {
     if (this.playerPlatformCollider) {
       this.playerPlatformCollider.destroy()
       this.playerPlatformCollider = null
+    }
+    if (this.playerTrapCollider) {
+      this.playerTrapCollider.destroy()
+      this.playerTrapCollider = null
     }
     if (this.player) {
       this.player.destroy()
@@ -5369,8 +8282,36 @@ export class GameScene extends Phaser.Scene {
     this.player.body.setAllowGravity(true)
     
     // 重新设置碰撞
-    this.playerPlatformCollider = this.physics.add.collider(this.player, this.platforms)
-    this.physics.add.collider(this.player, this.movingPlatforms, this.handleMovingPlatformCollision, null, this)
+    // 使用回调函数过滤不可见平台，避免空气墙
+    this.playerPlatformCollider = this.physics.add.collider(
+      this.player, 
+      this.platforms,
+      null,
+      (player, platform) => {
+        // 只允许可见平台产生碰撞，删除空气墙
+        return platform.visible && platform.alpha >= 0.1
+      },
+      this
+    )
+    this.physics.add.collider(
+      this.player, 
+      this.movingPlatforms, 
+      this.handleMovingPlatformCollision,
+      (player, platform) => {
+        // 只允许可见移动平台产生碰撞
+        return platform.visible && platform.alpha >= 0.1
+      },
+      this
+    )
+    if (this.traps) {
+      this.playerTrapCollider = this.physics.add.overlap(
+        this.player,
+        this.traps,
+        this.handleTrapCollision,
+        null,
+        this
+      )
+    }
     // 重新绑定存档点交互
     if (this.checkpoints && this.checkpoints.length > 0) {
       this.checkpoints.forEach(cp => {

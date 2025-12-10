@@ -43,13 +43,28 @@
               :class="{ selected: selectedWeapon === weapon.id }"
               @click="selectedWeapon = weapon.id"
             >
-              <div class="weapon-name">{{ weapon.name }} <span class="weapon-level">等级 {{ weapon.level || 1 }}</span></div>
+              <div class="weapon-name">
+                {{ weapon.name }}
+                <span class="weapon-level">等级 {{ weapon.level || 1 }}</span>
+              </div>
                 <div class="weapon-stats">
                   伤害: {{ weapon.damage }} | 范围: {{ weapon.range }}
                   <span v-if="weapon.cooldown < 400" class="weapon-bonus">
                     | 快速攻击
                   </span>
                 </div>
+              <div class="weapon-desc">
+                {{ weapon.summary || getWeaponSummary(weapon.id) }}
+              </div>
+              <div class="weapon-tags" v-if="weapon.tags && weapon.tags.length">
+                <span
+                  v-for="tag in weapon.tags"
+                  :key="tag"
+                  class="weapon-tag"
+                >
+                  {{ formatWeaponTag(tag) }}
+                </span>
+              </div>
             </div>
             <div v-if="availableWeapons.length === 0" class="no-weapons">
               暂无可用武器
@@ -211,6 +226,26 @@ export default {
       }
       
       console.log('可用武器:', this.availableWeapons.map(w => w.name), '解锁列表:', unlockedWeapons)
+    },
+    getWeaponSummary(id) {
+      const w = WEAPONS[id]
+      return w?.summary || ''
+    },
+    formatWeaponTag(tag) {
+      const map = {
+        melee: '近战',
+        ranged: '远程',
+        special: '特殊',
+        balanced: '均衡',
+        assassin: '刺客',
+        heavy: '重型',
+        'crowd-control': '控场',
+        magic: '魔法',
+        reach: '长距离',
+        pierce: '贯穿',
+        beam: '光束'
+      }
+      return map[tag] || tag
     },
     isCompleted(levelId) {
       return (this.playerData.completedLevels || []).includes(levelId)

@@ -277,6 +277,7 @@
 <script>
 import { Storage } from '../utils/storage'
 import { SHOP_ITEMS, WEAPONS } from '../config/gameConfig'
+import { authService } from '../services/auth'
 
 export default {
   name: 'Shop',
@@ -299,6 +300,19 @@ export default {
     this.refreshData()
   },
   methods: {
+    syncCloudData(updatedData) {
+      try {
+        if (!authService || typeof authService.saveGameData !== 'function') {
+          return
+        }
+        const result = authService.saveGameData(updatedData)
+        if (result && typeof result.then === 'function') {
+          result.catch(err => console.warn('云端存档同步失败（商店）:', err?.message || err))
+        }
+      } catch (error) {
+        console.warn('云端存档同步异常（商店）:', error?.message || error)
+      }
+    },
     refreshData() {
       this.playerData = Storage.getOrCreatePlayerData()
       if (this.shopOffers.length === 0) {
@@ -358,11 +372,8 @@ export default {
       
       // 更新数据（会合并到完整数据中）
       const updatedData = await Storage.updatePlayerData(updates)
-      // 同步到云端（传入完整数据，而不是部分更新）
-      const { authService } = await import('../services/auth')
-      if (authService.user) {
-        await authService.saveGameData(updatedData)
-      }
+      this.playerData = updatedData
+      this.syncCloudData(updatedData)
       this.refreshData()
     },
     getWeaponName(weaponId) {
@@ -411,12 +422,8 @@ export default {
       
       // 更新数据（会合并到完整数据中）
       const updatedData = await Storage.updatePlayerData(updates)
-      // 同步到云端（传入完整数据，而不是部分更新）
-      const { authService } = await import('../services/auth')
-      if (authService.user) {
-        await authService.saveGameData(updatedData)
-      }
-      
+      this.playerData = updatedData
+      this.syncCloudData(updatedData)
       this.refreshData()
     },
     generateShopOffers() {
@@ -433,9 +440,9 @@ export default {
         // 临时道具：检查是否已经购买过
         const tempEffects = this.playerData.tempItemEffects
         
-        // 如果tempItemEffects为null或不存在，说明已经使用过了（上一局结束后被清除），不应该再出现
-        if (!tempEffects || tempEffects === null) {
-          return false
+        // tempItemEffects 不存在或为 null 时，表示当前没有临时效果，允许刷新出临时道具
+        if (tempEffects === undefined || tempEffects === null) {
+          return true
         }
         
         // 如果tempItemEffects是空对象{}，说明还没有购买任何临时道具，应该显示
@@ -488,11 +495,8 @@ export default {
       const newGold = (this.playerData.gold || 0) - this.refreshCost
       // 更新数据（会合并到完整数据中）
       const updatedData = await Storage.updatePlayerData({ gold: newGold })
-      // 同步到云端（传入完整数据，而不是部分更新）
-      const { authService } = await import('../services/auth')
-      if (authService.user) {
-        await authService.saveGameData(updatedData)
-      }
+      this.playerData = updatedData
+      this.syncCloudData(updatedData)
       this.generateShopOffers()
       this.refreshData()
     },
@@ -510,15 +514,10 @@ export default {
         }
         this.applyShopItemEffect(offer.effect || {}, updates, offer)
         console.log('购买道具 - updates:', updates)
-        // 更新数据（会合并到完整数据中）
         const updatedData = await Storage.updatePlayerData(updates)
         console.log('购买道具 - updatedData:', updatedData)
         console.log('购买道具 - updatedData.tempItemEffects:', updatedData.tempItemEffects)
-        // 同步到云端（传入完整数据，而不是部分更新）
-        const { authService } = await import('../services/auth')
-        if (authService.user) {
-          await authService.saveGameData(updatedData)
-        }
+        this.syncCloudData(updatedData)
         this.shopOffers = this.shopOffers.filter(item => item.id !== offer.id)
         // 更新本地 playerData，确保响应式更新
         this.playerData = updatedData

@@ -34,12 +34,16 @@ export class Player extends Phaser.Physics.Arcade.Sprite {
     this.attackMultiplier = 1 // 攻击力倍数（用于临时增益）
     this.defenseMultiplier = 1 // 防御力倍数（用于临时增益）
     this.speedMultiplier = 1 // 速度倍数（用于临时增益）
+    this.isFrozen = false
+    this.freezeTimer = 0
     
     // 创建精细的像素风格玩家图形
     this.createPlayerGraphics()
     
     // 创建武器显示
     this.createWeaponDisplay()
+    this.createFloatingHealthBar()
+    this.once('destroy', () => this.destroyHealthBar())
   }
 
   // 属性系统已删除，直接使用playerData中的属性值
@@ -286,6 +290,7 @@ export class Player extends Phaser.Physics.Arcade.Sprite {
     } else {
       this.createWeaponDisplay()
     }
+    this.refreshHealthBar()
   }
   
   drawPixelRect(graphics, x, y, width, height, color, pixelSize) {
@@ -373,31 +378,72 @@ export class Player extends Phaser.Physics.Arcade.Sprite {
     
     this.isAttacking = true
     this.play('playerAttack', true)
+    const attackSpeedRatio = Phaser.Math.Clamp((this.attackSpeed || 100) / 100, 0.4, 3)
+    const attackTimeScale = 1 / attackSpeedRatio
+    let totalAnimDuration = 200 * attackTimeScale
     
-    // 添加武器挥动动画（从后向前的大幅摆动）
     if (this.weaponSprite) {
       const direction = this.flipX ? -1 : 1
-      const baseX = this.x + direction * 12
-      const baseY = this.y - 8
-      const startRotation = direction * -0.8 // 从后方开始
-      const endRotation = direction * 1.2 // 向前挥动
+      const profile = this.getWeaponAnimationProfile()
+      // 根据当前武器攻击范围做轻微拉伸，让“动作长度”和真实判定更接近
+      let rangeScale = 1
+      const weapon = this.scene?.weapon
+      if (weapon && weapon.config) {
+        const baseRange = weapon.config.originalRange || weapon.config.baseRange || weapon.config.range || 60
+        const currentRange = weapon.config.range || baseRange
+        if (baseRange > 0) {
+          rangeScale = Phaser.Math.Clamp(currentRange / baseRange, 1, 1.8)
+        }
+      }
+      const baseOffset = profile.baseOffset || { x: 12, y: -8 }
+      const baseX = this.x + direction * baseOffset.x
+      const baseY = this.y + baseOffset.y
+      const startOffset = profile.startOffset || { x: -15, y: -3 }
+      const swingOffset = profile.swingOffset || { x: 30, y: -5 }
+      // 只在水平方向按攻击范围拉伸动作轨迹
+      const scaledStartOffset = { x: startOffset.x * rangeScale, y: startOffset.y }
+      const scaledSwingOffset = { x: swingOffset.x * rangeScale, y: swingOffset.y }
+      const startX = baseX + direction * scaledStartOffset.x
+      const startY = baseY + scaledStartOffset.y
+      const swingX = baseX + direction * scaledSwingOffset.x
+      const swingY = baseY + scaledSwingOffset.y
+      const startRotation = (profile.startRotation ?? -0.8) * direction
+      const endRotation = (profile.endRotation ?? 1.2) * direction
+      const swingDuration = Math.max(60, (profile.swingDuration || 150) * attackTimeScale)
+      const returnDuration = Math.max(40, (profile.returnDuration || 100) * attackTimeScale)
+      const startScale = profile.startScale || 1.3
+      const endScale = profile.endScale || 1
+      const startScaleY = profile.startScaleY || 1
+      const endScaleY = profile.endScaleY || 1
+      totalAnimDuration = swingDuration + returnDuration
       
-      // 设置起始位置
-      this.weaponSprite.x = baseX + direction * -15 // 从后方开始
-      this.weaponSprite.y = baseY - 3
+      this.weaponSprite.x = startX
+      this.weaponSprite.y = startY
       this.weaponSprite.setRotation(startRotation)
-      this.weaponSprite.setScale(1.3, 1)
+      this.weaponSprite.setScale(startScale, startScaleY)
+      this.weaponSprite.setFlipX(this.flipX)
       
-      // 创建挥动动画
+      if (!this.scene || !this.scene.tweens) {
+        // 场景已销毁或暂停时不要再创建补间动画，直接重置武器位置
+        this.updateWeaponPosition()
+        this.isAttacking = false
+        return
+      }
+      
       this.scene.tweens.add({
         targets: this.weaponSprite,
         rotation: endRotation,
-        x: baseX + direction * 30, // 大幅向前移动
-        y: baseY - 5,
-        duration: 150, // 快速挥动
+        x: swingX,
+        y: swingY,
+        scaleX: endScale,
+        scaleY: endScaleY,
+        duration: swingDuration,
         ease: 'Power2',
         onComplete: () => {
-          // 快速回弹
+          if (!this.scene || !this.scene.tweens) {
+            this.updateWeaponPosition()
+            return
+          }
           this.scene.tweens.add({
             targets: this.weaponSprite,
             rotation: 0,
@@ -405,7 +451,7 @@ export class Player extends Phaser.Physics.Arcade.Sprite {
             y: baseY,
             scaleX: 1,
             scaleY: 1,
-            duration: 100,
+            duration: returnDuration,
             ease: 'Power2'
           })
         }
@@ -413,12 +459,14 @@ export class Player extends Phaser.Physics.Arcade.Sprite {
     }
     
     // 攻击动画完成后重置
-    this.scene.time.delayedCall(300, () => {
+    const resetDelay = Math.max(120, totalAnimDuration * 0.85)
+    this.scene.time.delayedCall(resetDelay, () => {
       this.isAttacking = false
       if (this.body && this.body.touching && this.body.touching.down) {
         this.play('playerIdle', true)
       }
       this.updateWeaponPosition()
+      this.refreshHealthBar()
     })
   }
 
@@ -434,6 +482,91 @@ export class Player extends Phaser.Physics.Arcade.Sprite {
       this.playJumpSound()
       this.updateWeaponPosition()
     }
+  }
+  
+  getWeaponAnimationProfile() {
+    const profiles = {
+      sword: {
+        baseOffset: { x: 12, y: -8 },
+        startOffset: { x: -16, y: -4 },
+        swingOffset: { x: 32, y: -6 },
+        startRotation: -0.7,
+        endRotation: 1.0,
+        swingDuration: 150,
+        returnDuration: 110,
+        startScale: 1.2,
+        endScale: 1
+      },
+      dagger: {
+        baseOffset: { x: 10, y: -9 },
+        startOffset: { x: -8, y: -4 },
+        swingOffset: { x: 20, y: -6 },
+        startRotation: -0.3,
+        endRotation: 0.25,
+        swingDuration: 90,
+        returnDuration: 70,
+        startScale: 1,
+        endScale: 0.9
+      },
+      hammer: {
+        baseOffset: { x: 10, y: -12 },
+        startOffset: { x: -18, y: -8 },
+        swingOffset: { x: 14, y: 4 },
+        startRotation: -1.4,
+        endRotation: 0.4,
+        swingDuration: 210,
+        returnDuration: 150,
+        startScale: 1.4,
+        endScale: 1.1
+      },
+      spear: {
+        baseOffset: { x: 14, y: -10 },
+        startOffset: { x: -12, y: -6 },
+        swingOffset: { x: 34, y: -4 },
+        startRotation: -0.35,
+        endRotation: 0.2,
+        swingDuration: 140,
+        returnDuration: 110,
+        startScale: 1.1,
+        endScale: 0.95
+      },
+      staff: {
+        baseOffset: { x: 8, y: -14 },
+        startOffset: { x: -6, y: -4 },
+        swingOffset: { x: 10, y: -18 },
+        startRotation: -0.15,
+        endRotation: 0.15,
+        swingDuration: 180,
+        returnDuration: 140,
+        startScale: 1.05,
+        startScaleY: 1.1,
+        endScale: 0.9,
+        endScaleY: 1
+      },
+      laser: {
+        baseOffset: { x: 10, y: -14 },
+        startOffset: { x: -4, y: -6 },
+        swingOffset: { x: 22, y: -8 },
+        startRotation: 0,
+        endRotation: 0,
+        swingDuration: 200,
+        returnDuration: 150,
+        startScale: 1.1,
+        endScale: 1
+      },
+      default: {
+        baseOffset: { x: 12, y: -8 },
+        startOffset: { x: -15, y: -3 },
+        swingOffset: { x: 30, y: -5 },
+        startRotation: -0.8,
+        endRotation: 1.2,
+        swingDuration: 150,
+        returnDuration: 100,
+        startScale: 1.3,
+        endScale: 1
+      }
+    }
+    return profiles[this.currentWeapon] || profiles.default
   }
   
   playJumpSound() {
@@ -503,7 +636,7 @@ export class Player extends Phaser.Physics.Arcade.Sprite {
 
   takeDamage(damage, attacker = null) {
     // 检查无敌状态
-    if (this.scene?.invincibilityTimer > 0) {
+    if (this.scene && this.scene.invincibilityTimer > 0) {
       return 0
     }
     
@@ -514,7 +647,7 @@ export class Player extends Phaser.Physics.Arcade.Sprite {
     
     const effectiveDefense = this.defense * (this.defenseMultiplier || 1)
     let actualDamage = Math.max(1, damage - effectiveDefense)
-    if (this.scene?.consumeShield) {
+    if (this.scene && this.scene.consumeShield) {
       actualDamage = this.scene.consumeShield(actualDamage)
       if (actualDamage <= 0) {
         return 0
@@ -525,7 +658,7 @@ export class Player extends Phaser.Physics.Arcade.Sprite {
     }
     
     // 伤害反弹（确保attacker不是玩家自己，防止敌人反弹伤害给自己）
-    if (this.scene?.activeItemEffects?.reflectDamage && attacker && attacker !== this) {
+    if (this.scene && this.scene.activeItemEffects && this.scene.activeItemEffects.reflectDamage && attacker && attacker !== this) {
       // 确保attacker是敌人类型（有takeDamage方法但不是玩家）
       if (attacker.takeDamage && !attacker.isPlayer) {
         const reflectAmount = Math.floor(actualDamage * this.scene.activeItemEffects.reflectDamage)
@@ -538,6 +671,7 @@ export class Player extends Phaser.Physics.Arcade.Sprite {
     
     this.health -= actualDamage
     this.health = Math.max(0, this.health)
+    this.refreshHealthBar()
     
     // 设置伤害冷却时间（1秒）
     this.damageCooldown = 1000
@@ -565,6 +699,7 @@ export class Player extends Phaser.Physics.Arcade.Sprite {
   die() {
     // 玩家死亡逻辑
     this.disableBody(true, true)
+    this.destroyHealthBar()
     this.scene.endGame(false) // 通知场景玩家死亡
   }
   
@@ -578,6 +713,7 @@ export class Player extends Phaser.Physics.Arcade.Sprite {
     
     // 更新武器位置
     this.updateWeaponPosition()
+    this.refreshHealthBar()
   }
   
   createDamageParticles() {
@@ -603,6 +739,92 @@ export class Player extends Phaser.Physics.Arcade.Sprite {
 
   heal(amount) {
     this.health = Math.min(this.maxHealth, this.health + amount)
+    this.refreshHealthBar()
+  }
+
+  freeze(duration) {
+    if (this.isFrozen) {
+      // 如果已冻结，延长冻结时间
+      this.freezeTimer = Math.max(this.freezeTimer, duration)
+      return
+    }
+    this.isFrozen = true
+    this.freezeTimer = duration
+    // 停止当前运动
+    if (this.body) {
+      this.body.setVelocity(0, 0)
+    }
+    // 视觉反馈
+    this.setTint(0x00ffff)
+  }
+
+  updateFreeze(delta) {
+    if (!this.isFrozen) return
+    this.freezeTimer -= delta
+    if (this.freezeTimer <= 0) {
+      this.isFrozen = false
+      this.freezeTimer = 0
+      this.clearTint()
+    }
+  }
+
+  createFloatingHealthBar() {
+    if (!this.scene) return
+    this.healthBarWidth = 72
+    this.healthBarHeight = 8
+    this.healthBarGraphics = this.scene.add.graphics()
+    this.healthBarGraphics.setDepth(40)
+    this.healthBarGraphics.setScrollFactor(1)
+    this.refreshHealthBar()
+  }
+
+  refreshHealthBar() {
+    if (!this.healthBarGraphics) return
+    const barWidth = this.healthBarWidth || 72
+    const barHeight = this.healthBarHeight || 8
+    const pct = Phaser.Math.Clamp(this.health / this.maxHealth, 0, 1)
+    const offsetY = (this.body?.height || this.height || 48) / 2 + 26
+    const barX = this.x
+    const barY = this.y - offsetY
+    
+    this.healthBarGraphics.clear()
+    this.healthBarGraphics.fillStyle(0x000000, 0.65)
+    this.healthBarGraphics.fillRoundedRect(
+      barX - barWidth / 2 - 1,
+      barY - barHeight / 2 - 1,
+      barWidth + 2,
+      barHeight + 2,
+      3
+    )
+    
+    if (pct > 0) {
+      const fillColor = pct > 0.55 ? 0x4cd964 : (pct > 0.25 ? 0xffc048 : 0xff3b30)
+      const fillWidth = Math.max(2, barWidth * pct)
+      this.healthBarGraphics.fillStyle(fillColor, 0.95)
+      this.healthBarGraphics.fillRoundedRect(
+        barX - barWidth / 2,
+        barY - barHeight / 2,
+        fillWidth,
+        barHeight,
+        2
+      )
+    }
+    
+    this.healthBarGraphics.lineStyle(1, 0xffffff, 0.7)
+    this.healthBarGraphics.strokeRoundedRect(
+      barX - barWidth / 2 - 1,
+      barY - barHeight / 2 - 1,
+      barWidth + 2,
+      barHeight + 2,
+      3
+    )
+  }
+
+  destroyHealthBar() {
+    if (this.healthBarGraphics) {
+      this.healthBarGraphics.destroy()
+      this.healthBarGraphics = null
+    }
   }
 }
 

@@ -121,6 +121,29 @@ export const Storage = {
     Object.assign(data, updates)
     await this.savePlayerData(data)
     return data
+  },
+
+  saveLevelLayout(levelId, layout) {
+    if (!levelId) return
+    localStorage.setItem(`level_layout_${levelId}`, JSON.stringify(layout || {}))
+  },
+
+  getLevelLayout(levelId) {
+    if (!levelId) return null
+    const cache = localStorage.getItem(`level_layout_${levelId}`)
+    if (!cache) return null
+    try {
+      return JSON.parse(cache)
+    } catch (error) {
+      console.warn('解析关卡布局失败，将其清除', error)
+      localStorage.removeItem(`level_layout_${levelId}`)
+      return null
+    }
+  },
+
+  clearLevelLayout(levelId) {
+    if (!levelId) return
+    localStorage.removeItem(`level_layout_${levelId}`)
   }
 }
 

@@ -128,6 +128,7 @@ import Phaser from 'phaser'
 import { GameScene as PhaserGameScene } from '../game/scenes/GameScene'
 import { GAME_CONFIG, SHOP_ITEMS } from '../config/gameConfig'
 import { Storage } from '../utils/storage'
+import { patchLevelData, resolveLevelType } from '../game/utils/patchLevelData'
 
 export default {
   name: 'GameScene',
@@ -181,6 +182,17 @@ export default {
     onMounted(() => {
       const levelId = parseInt(route.params.levelId) || 1
       console.log('GameScene组件挂载，关卡ID:', levelId)
+      let preprocessedLevelData = null
+      const customLayout = Storage.getLevelLayout?.(levelId)
+      if (customLayout) {
+        try {
+          preprocessedLevelData = patchLevelData(customLayout, resolveLevelType(levelId))
+          console.log('应用自定义关卡数据补丁', preprocessedLevelData)
+        } catch (error) {
+          console.warn('预处理关卡数据失败，使用默认布局', error)
+          preprocessedLevelData = null
+        }
+      }
       
       // 确保之前的游戏实例已销毁
       const existingContainer = document.getElementById('game-container')
@@ -219,7 +231,7 @@ export default {
       window.addEventListener('resize', resizeHandler)
       
       // 启动场景时传递关卡ID
-      game.scene.start('GameScene', { levelId })
+      game.scene.start('GameScene', { levelId, patchedLevelData: preprocessedLevelData })
       
       // 监听游戏结束事件
       gameEndHandler = (event) => {
@@ -322,13 +334,19 @@ export default {
           container.innerHTML = ''
         }
         
-        // 重新开始关卡
+        // 重新开始关卡 - 使用location.reload确保完全重新加载
         setTimeout(() => {
-          router.push(`/game/${levelId}`).catch(err => {
+          // 先尝试路由跳转
+          router.push(`/game/${levelId}`).then(() => {
+            // 路由跳转成功后，强制刷新页面以确保完全重新加载
+            window.location.reload()
+          }).catch(err => {
             console.error('路由跳转失败:', err)
+            // 如果路由跳转失败，直接刷新页面
+            window.location.reload()
             isNavigating = false
           })
-        }, 50)
+        }, 100)
       }
       window.addEventListener('restartLevel', restartLevelHandler)
       

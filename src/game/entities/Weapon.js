@@ -135,6 +135,10 @@ export class Weapon {
     
     // 近战攻击：检查范围内的敌人
     const attackRange = this.config.range || 40
+    const baseRange = this.config.originalRange || attackRange
+    // 将“攻击距离”和“厚度”拆分：距离随等级成长，厚度基本锁死
+    const attackThickness = Math.max(24, Math.min(40, baseRange * 0.75))
+    const verticalToleranceBase = attackThickness + 6
     const attackDirection = this.player.flipX ? -1 : 1
     
     // 获取武器的实际位置（匹配Player.js中武器的位置）
@@ -207,25 +211,21 @@ export class Weapon {
         switch (attackShape) {
           case 'arc':
             // 剑：标准弧形判定，使用武器位置
-            // 特效会移动到很远（最远约175像素），并且会放大2.3倍，所以需要非常大的判定范围
-            // 特效实际显示范围 = 移动距离(175) + 半径(range * 2.3) ≈ range * 2.3 + 175
-            // 为了匹配特效，判定范围需要覆盖整个移动路径
-            const arcMaxDistance = attackRange * 2.5 + 200  // 覆盖特效移动距离和放大后的范围
-            const arcVerticalTolerance = attackRange * 2.0  // 大幅增加垂直范围，匹配特效的垂直显示
-            // 完全放宽方向判定：只要在前方半球内都可以攻击
+          const arcMaxDistance = attackRange * 1.6 + 80
+          const arcVerticalTolerance = verticalToleranceBase
+          // 前方半球，但不过分放大
             const arcAngle = Math.atan2(dy, dx) * (180 / Math.PI)
             const arcIsInDirection = (attackDirection > 0 && arcAngle >= -120 && arcAngle <= 120) || 
                                      (attackDirection < 0 && (arcAngle >= 60 || arcAngle <= -60))
-            // 使用更宽松的判定：只要在移动路径附近就可以攻击
             const arcHorizontalDistance = Math.abs(dx)
-            const arcMaxHorizontalDistance = attackRange * 2.0 + 200  // 匹配特效移动距离
+          const arcMaxHorizontalDistance = attackRange * 1.3 + 60
             isInRange = (distance <= arcMaxDistance && Math.abs(dy) <= arcVerticalTolerance && arcIsInDirection) ||
                        (arcHorizontalDistance <= arcMaxHorizontalDistance && Math.abs(dy) <= arcVerticalTolerance && arcIsInDirection)
             break
           case 'wideArc':
             // 斧：更宽的弧形（已删除，保留代码以防万一）
-            const wideTolerance = attackRange * 1.5
-            const wideVerticalTolerance = attackRange * 1.2
+          const wideTolerance = attackRange * 1.2
+          const wideVerticalTolerance = verticalToleranceBase
             const wideAngle = Math.atan2(dy, dx) * (180 / Math.PI)
             const wideIsInDirection = (attackDirection > 0 && wideAngle >= -90 && wideAngle <= 90) || 
                                       (attackDirection < 0 && (wideAngle >= 90 || wideAngle <= -90))
@@ -233,25 +233,23 @@ export class Weapon {
             break
           case 'narrow':
             // 匕首：窄而快，但确保能打到面前的敌人
-            // 匕首特效也会移动，所以需要增加判定范围
-            const narrowTolerance = attackRange * 2.0  // 大幅增加判定范围，匹配特效
-            const narrowVerticalTolerance = attackRange * 1.5  // 增加垂直范围，可以攻击上下方的敌人
+          const narrowTolerance = attackRange * 1.2
+          const narrowVerticalTolerance = Math.max(attackThickness, 24)
             // 对于正前方的敌人（包括上下方），放宽判定
             const narrowAngle = Math.atan2(dy, dx) * (180 / Math.PI)
             const narrowIsInDirection = (attackDirection > 0 && narrowAngle >= -120 && narrowAngle <= 120) || 
                                         (attackDirection < 0 && (narrowAngle >= 60 || narrowAngle <= -60))
-            const isDirectlyAhead = Math.abs(dx) <= attackRange * 1.5 && Math.abs(dy) <= attackRange * 1.2
+          const isDirectlyAhead = Math.abs(dx) <= attackRange * 0.8 && Math.abs(dy) <= narrowVerticalTolerance
             isInRange = (distance <= narrowTolerance && Math.abs(dy) <= narrowVerticalTolerance && narrowIsInDirection) || isDirectlyAhead
             break
           case 'circle':
             // 战锤：圆形范围，可以攻击周围所有方向
-            isInRange = distance <= attackRange * 1.2  // 增加判定范围，匹配特效
+          isInRange = distance <= Math.max(attackRange, attackThickness)
             break
           case 'line':
             // 长矛：直线范围，范围长但窄，但也要能攻击上下方的敌人
-            // 长矛特效也会移动，所以需要增加判定范围
-            const lineTolerance = attackRange * 1.8  // 大幅增加水平范围，匹配特效移动
-            const lineVerticalTolerance = attackRange * 1.2  // 大幅增加垂直范围，可以攻击上下方的敌人
+          const lineTolerance = attackRange * 1.4
+          const lineVerticalTolerance = verticalToleranceBase * 0.9
             const lineAngle = Math.atan2(dy, dx) * (180 / Math.PI)
             const lineIsInDirection = (attackDirection > 0 && lineAngle >= -90 && lineAngle <= 90) || 
                                       (attackDirection < 0 && (lineAngle >= 90 || lineAngle <= -90))
@@ -259,7 +257,7 @@ export class Weapon {
             break
           default:
             // 默认：使用距离判定，增加垂直范围
-            const defaultVerticalTolerance = attackRange * 1.0  // 增加垂直范围
+          const defaultVerticalTolerance = verticalToleranceBase
             const defaultAngle = Math.atan2(dy, dx) * (180 / Math.PI)
             const defaultIsInDirection = (attackDirection > 0 && defaultAngle >= -90 && defaultAngle <= 90) || 
                                         (attackDirection < 0 && (defaultAngle >= 90 || defaultAngle <= -90))
@@ -291,17 +289,11 @@ export class Weapon {
             // 显示暴击特效
             this.scene.showFloatingText(enemy.x, enemy.y - 30, `暴击! ${totalDamage}`, 0xff00ff, 24)
             
-            // 应用永久道具的暴击连锁效果
+            // 应用暴击连锁效果
             if (this.scene?.activeItemEffects?.critChain && 
                 Math.random() < this.scene.activeItemEffects.critChain.chance) {
-              this.createCritChainEffect(enemy.x, enemy.y, totalDamage)
+              this.createCritChainEffect(enemy.x, enemy.y, totalDamage, this.scene.activeItemEffects.critChain)
             }
-          }
-          
-          // 应用临时道具的闪电链效果
-          if (this.scene?.tempItemEffects?.tempLightningChain && 
-              Math.random() < this.scene.tempItemEffects.tempLightningChain.chance) {
-            this.createLightningChainEffect(enemy.x, enemy.y, totalDamage)
           }
           
           const killed = enemy.takeDamage(totalDamage)
@@ -2108,6 +2100,58 @@ export class Weapon {
     this.scene.time.delayedCall(250, fadeOut)
   }
 
+  createCritChainEffect(x, y, damage, critChainConfig) {
+    if (!this.scene || !this.scene.enemies) return
+    
+    const radius = critChainConfig?.radius || 120
+    const chainDamage = Math.floor(damage * (critChainConfig?.damage || 0.6))
+    
+    // 创建连锁效果视觉特效
+    const chainCircle = this.scene.add.circle(x, y, radius, 0xff00ff, 0.3)
+    chainCircle.setDepth(10)
+    this.scene.tweens.add({
+      targets: chainCircle,
+      scale: 2,
+      alpha: 0,
+      duration: 400,
+      onComplete: () => chainCircle.destroy()
+    })
+    
+    // 找到范围内的敌人并造成伤害
+    const nearbyEnemies = this.scene.enemies.filter(enemy => {
+      if (!enemy || !enemy.active || enemy.isDead) return false
+      const distance = Phaser.Math.Distance.Between(x, y, enemy.x, enemy.y)
+      return distance <= radius
+    })
+    
+    // 对范围内的敌人造成连锁伤害
+    nearbyEnemies.forEach(enemy => {
+      if (enemy && enemy.active && !enemy.isDead) {
+        // 创建连锁闪电视觉效果
+        const line = this.scene.add.graphics()
+        line.lineStyle(3, 0xff00ff, 0.8)
+        line.lineBetween(x, y, enemy.x, enemy.y)
+        line.setDepth(10)
+        
+        this.scene.tweens.add({
+          targets: { alpha: 0.8 },
+          alpha: 0,
+          duration: 200,
+          onUpdate: (tween) => {
+            line.clear()
+            line.lineStyle(3, 0xff00ff, tween.targets[0].alpha)
+            line.lineBetween(x, y, enemy.x, enemy.y)
+          },
+          onComplete: () => line.destroy()
+        })
+        
+        // 造成伤害
+        enemy.takeDamage(chainDamage)
+        this.scene.showFloatingText(enemy.x, enemy.y - 30, `连锁 ${chainDamage}`, 0xff00ff, 20)
+      }
+    })
+  }
+
   playAttackSound() {
     // 使用Web Audio API创建简单的攻击音效（挥剑声）
     try {
@@ -2124,15 +2168,11 @@ export class Weapon {
         return
       }
       
-      // 如果处于 suspended 状态，尝试恢复（确保不是 closed 状态）
+      // 如果处于 suspended 状态，尝试恢复
       if (audioContext.state === 'suspended') {
-        audioContext.resume().catch((error) => {
-          // 如果恢复失败（可能是 closed 状态），静默处理
-          return
+        audioContext.resume().catch(() => {
+          return // 恢复失败，直接返回
         })
-      } else if (audioContext.state === 'closed') {
-        // 如果已经关闭，无法使用
-        return
       }
       
       const oscillator = audioContext.createOscillator()
@@ -2155,79 +2195,6 @@ export class Weapon {
       // 如果Web Audio API不可用，静默失败
       console.log('Audio not available')
     }
-  }
-  
-  // 创建闪电链效果
-  createLightningChainEffect(x, y, baseDamage) {
-    if (!this.scene || !this.scene.tempItemEffects?.tempLightningChain) return
-    
-    const config = this.scene.tempItemEffects.tempLightningChain
-    const radius = config.radius || 150
-    const damageMultiplier = config.damage || 0.4
-    const chainDamage = Math.floor(baseDamage * damageMultiplier)
-    
-    // 找到附近的敌人
-    const nearbyEnemies = this.scene.enemies.filter(enemy => {
-      if (!enemy || enemy.isDead || !enemy.active) return false
-      const dx = enemy.x - x
-      const dy = enemy.y - y
-      const distance = Math.sqrt(dx * dx + dy * dy)
-      return distance <= radius
-    })
-    
-    if (nearbyEnemies.length === 0) return
-    
-    // 对每个附近敌人造成伤害
-    nearbyEnemies.forEach(enemy => {
-      const dx = enemy.x - x
-      const dy = enemy.y - y
-      const distance = Math.sqrt(dx * dx + dy * dy)
-      
-      // 创建闪电视觉效果
-      const lightning = this.scene.add.graphics()
-      lightning.lineStyle(3, 0xffff00, 0.9)
-      lightning.beginPath()
-      lightning.moveTo(x, y)
-      
-      // 创建锯齿状闪电路径
-      const steps = 8
-      for (let i = 1; i <= steps; i++) {
-        const t = i / steps
-        const targetX = x + dx * t + Phaser.Math.Between(-10, 10)
-        const targetY = y + dy * t + Phaser.Math.Between(-10, 10)
-        lightning.lineTo(targetX, targetY)
-      }
-      lightning.strokePath()
-      
-      // 添加闪电粒子
-      for (let i = 0; i < 5; i++) {
-        const t = Math.random()
-        const px = x + dx * t
-        const py = y + dy * t
-        const spark = this.scene.add.circle(px, py, 4, 0xffff00, 1)
-        this.scene.tweens.add({
-          targets: spark,
-          alpha: 0,
-          scale: 0,
-          duration: 200,
-          onComplete: () => spark.destroy()
-        })
-      }
-      
-      // 淡出闪电
-      this.scene.tweens.add({
-        targets: lightning,
-        alpha: 0,
-        duration: 300,
-        onComplete: () => lightning.destroy()
-      })
-      
-      // 造成伤害
-      enemy.takeDamage(chainDamage)
-      this.scene.showFloatingText(enemy.x, enemy.y - 30, `闪电 ${chainDamage}`, 0xffff00)
-    })
-    
-    this.scene.showFloatingText(x, y - 20, '⚡ 闪电链!', 0xffff00)
   }
   
   update(delta) {
