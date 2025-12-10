@@ -365,7 +365,13 @@ export const ENEMY_TYPES = {
   ARCHER: 'archer', // 弓箭手（远程攻击）
   HUNTER: 'hunter', // 猎手（精准远程，跟踪射击）
   BOMBER: 'bomber', // 投弹手（抛物线爆炸）
-  SHIELDER: 'shielder' // 盾兵（面向玩家的前盾）
+  SHIELDER: 'shielder', // 盾兵（面向玩家的前盾）
+  BLADE_DANCER: 'blade_dancer', // 刃舞者（近战连斩+影步）
+  GROUNDBREAKER: 'groundbreaker', // 震地蛮斧（跳斩震荡波）
+  VOLT_HUNTER: 'volt_hunter', // 磁暴猎手（蓄电狙击/电刃）
+  SHARD_BOMBER: 'shard_bomber', // 碎晶轰炸手（分裂爆裂）
+  BULWARK: 'bulwark', // 盾墙执法者（重盾压迫）
+  WRAITHBLADE: 'wraithblade' // 幽刃幻影（显隐突袭）
 }
 
 // 道具类型
@@ -629,7 +635,7 @@ export const ENEMY_COMPOSITIONS = {
       { weight: 0.4, composition: { [ENEMY_TYPES.ELITE]: 3, [ENEMY_TYPES.TANK]: 3, [ENEMY_TYPES.SCARAB]: 4 } } // 总≈10
     ],
     boss: [
-      { weight: 1.0, composition: { [ENEMY_TYPES.ELITE]: 4, [ENEMY_TYPES.SCARAB]: 4 } } // 移除BOSS_2，只保留精英和甲虫
+      { weight: 1.0, composition: { [ENEMY_TYPES.BOSS_2]: 1, [ENEMY_TYPES.ELITE]: 2, [ENEMY_TYPES.SCARAB]: 3 } } // 关卡2专属Boss：腐化树灵·枯木 + 少量随从
     ]
   },
   3: { // 关卡3

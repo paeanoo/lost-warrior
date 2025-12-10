@@ -138,7 +138,10 @@ export class Weapon {
     const baseRange = this.config.originalRange || attackRange
     // 将“攻击距离”和“厚度”拆分：距离随等级成长，厚度基本锁死
     const attackThickness = Math.max(24, Math.min(40, baseRange * 0.75))
-    const verticalToleranceBase = attackThickness + 6
+    // 垂直判定随武器等级/范围同步放大，避免“看着大却打不到”
+    const weaponLevel = this.config.weaponLevel || 1
+    const verticalScale = Phaser.Math.Clamp(1 + (weaponLevel - 1) * 0.12, 1, 1.6)
+    const verticalToleranceBase = (attackThickness + 6) * verticalScale
     const attackDirection = this.player.flipX ? -1 : 1
     
     // 获取武器的实际位置（匹配Player.js中武器的位置）

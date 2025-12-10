@@ -114,111 +114,117 @@ export class Enemy extends Phaser.Physics.Arcade.Sprite {
         this.dashDamage = this.damage * 1.5
         this.lastDashTime = 0
         break
-      case ENEMY_TYPES.BOSS_2: // 第2关Boss - 森林守护者
-        this.health = 300 * difficulty  // 提升血量
+      case ENEMY_TYPES.BOSS_2: // 第2关Boss - 腐化树灵·枯木
+        this.health = 240 * difficulty  // 降低基础血量，前期更友好
         this.maxHealth = this.health
-        this.damage = 45 * difficulty   // 提升伤害
-        this.speed = 150 + (difficulty * 25) // 提升速度
-        this.defense = 15 * difficulty  // 新增防御属性
-        this.color = 0x228b22 // 深绿色
-        this.accentColor = 0x32cd32 // 亮绿色
-        this.setScale(1.8)
+        this.damage = 35 * difficulty   // 调低伤害，便于新手应对
+        this.speed = 140 + (difficulty * 22)
+        this.defense = 12 * difficulty
+        this.color = 0x4b3324 // 枯木褐
+        this.accentColor = 0x8a3aa9 // 腐化紫
+        this.setScale(1.85)
         this.isBoss = true
-        this.bossId = 'forest_guardian'
-        this.bossName = '森林守护者'
-        // 森林守护者：召唤小怪、藤蔓攻击、治疗能力
-        this.canSummon = true
-        this.summonCooldown = 7000      // 减少召唤冷却
-        this.summonCount = 3            // 增加召唤数量
-        this.lastSummonTime = 0
-        this.canHeal = true
-        this.healCooldown = 10000       // 减少治疗冷却
-        this.healAmount = 75 * difficulty // 增加治疗量
-        this.lastHealTime = 0
+        this.bossId = 'witherbark'
+        this.bossName = '腐化树灵·枯木'
+        // 枯木技能：地面穿刺 / 藤蔓横扫 / 孢子毒云
+        this.canGroundSpike = true
+        this.groundSpikeCooldown = 4000
+        this.groundSpikeRadius = 64
+        this.lastGroundSpike = 0
+        this.canVineSweep = true
+        this.vineSweepCooldown = 5200
+        this.vineSweepLength = 420
+        this.vineSweepDamage = this.damage * 1.15
+        this.lastVineSweep = 0
+        this.canSporeCloud = true
+        this.sporeCooldown = 5200
+        this.sporeCount = 4
+        this.sporeSlowMultiplier = 0.55
+        this.sporeDotDamage = Math.max(8, Math.floor(this.damage * 0.45))
+        this.sporeDotDuration = 2000
+        this.lastSporeCloud = 0
+        // 远程投射作为补充
         this.isRanged = true
-        this.rangedAttackRange = 650    // 增加攻击范围
-        this.rangedAttackCooldown = 1800 // 减少攻击冷却
-        // 藤蔓攻击（范围攻击）
-        this.canVineAttack = true
-        this.vineAttackCooldown = 5000  // 减少藤蔓攻击冷却
-        this.vineAttackRange = 250      // 增加藤蔓攻击范围
-        this.vineAttackDamage = this.damage * 1.8
-        this.lastVineAttack = 0
+        this.rangedAttackRange = 620
+        this.rangedAttackCooldown = 2000
         break
-      case ENEMY_TYPES.BOSS_4: // 第4关Boss - 冰霜领主
-        this.health = 450 * difficulty  // 提升血量
+      case ENEMY_TYPES.BOSS_4: // 第4关Boss - 寒霜巨像·永冻者
+        this.health = 360 * difficulty  // 中期提升但不过分压制
         this.maxHealth = this.health
-        this.damage = 55 * difficulty   // 提升伤害
-        this.speed = 130 + (difficulty * 20) // 提升速度
-        this.defense = 20 * difficulty  // 新增防御属性
-        this.color = 0x00bfff // 深蓝色
-        this.accentColor = 0x87ceeb // 天蓝色
-        this.setScale(2.0)
+        this.damage = 48 * difficulty
+        this.speed = 150 + (difficulty * 20)
+        this.defense = 18 * difficulty
+        this.color = 0x5cc5ff // 冰蓝
+        this.accentColor = 0xa8e8ff // 冰霜亮面
+        this.setScale(2.05)
         this.isBoss = true
-        this.bossId = 'frost_lord'
-        this.bossName = '冰霜领主'
-        // 冰霜领主：冰冻攻击、冰墙、暴风雪
-        this.canFreeze = true
-        this.freezeCooldown = 4500      // 减少冰冻冷却
-        this.freezeRange = 300          // 增加冰冻范围
-        this.freezeDuration = 4000      // 增加冰冻时间
-        this.lastFreezeTime = 0
-        this.canIceWall = true
-        this.iceWallCooldown = 9000     // 减少冰墙冷却
-        this.lastIceWallTime = 0
-        this.canBlizzard = true
-        this.blizzardCooldown = 13000   // 减少暴风雪冷却
-        this.blizzardDuration = 6000    // 增加暴风雪持续时间
-        this.lastBlizzardTime = 0
+        this.bossId = 'permafrost'
+        this.bossName = '寒霜巨像·永冻者'
+        // 永冻者技能：冰锥散射 / 绝对零度 / 冰盾重压
+        this.canShardScatter = true
+        this.shardCooldown = 3600
+        this.shardCount = 7
+        this.shardSpread = Math.PI / 1.6
+        this.lastShardScatter = 0
+        this.canAbsoluteZero = true
+        this.absoluteZeroCharge = 3000
+        this.absoluteZeroCooldown = 11000
+        this.absoluteZeroFreezeDuration = 2500
+        this.lastAbsoluteZero = 0
+        this.canShieldSlam = true
+        this.shieldSlamCooldown = 6500
+        this.lastShieldSlam = 0
         this.isRanged = true
-        this.rangedAttackRange = 700    // 增加攻击范围
-        this.rangedAttackCooldown = 1600 // 减少攻击冷却
-        // 冰霜护盾
-        this.hasIceShield = true
-        this.iceShieldHealth = 150 * difficulty // 增强冰盾
-        this.maxIceShieldHealth = this.iceShieldHealth
+        this.rangedAttackRange = 720
+        this.rangedAttackCooldown = 1900
         break
-      case ENEMY_TYPES.BOSS_6: // 第6关Boss - 机械暴君
-        this.health = 600 * difficulty  // 提升血量
+      case ENEMY_TYPES.BOSS_6: // 第6关Boss - 机械暴君·欧米茄
+        this.health = 520 * difficulty  // 终局高血量
         this.maxHealth = this.health
-        this.damage = 70 * difficulty   // 提升伤害
-        this.speed = 180 + (difficulty * 30) // 提升速度
-        this.defense = 25 * difficulty  // 新增防御属性
-        this.color = 0x8b0000 // 深红色
-        this.accentColor = 0xff4500 // 橙红色
-        this.setScale(2.2)
+        this.damage = 65 * difficulty
+        this.speed = 190 + (difficulty * 30)
+        this.defense = 25 * difficulty
+        this.color = 0x702020 // 黑铁红
+        this.accentColor = 0xff2a2a // 霓虹红
+        this.setScale(2.25)
         this.isBoss = true
-        this.bossId = 'mechanical_tyrant'
-        this.bossName = '机械暴君'
-        // 机械暴君：激光攻击、导弹、护盾、多阶段
+        this.bossId = 'omega_core'
+        this.bossName = '机械暴君·欧米茄'
+        // 欧米茄技能：毁灭扫射 / 追踪导弹燃烧 / 矩阵过载
         this.bossPhase = 1
-        this.phaseChangeHealth = [0.7, 0.35] // 提高阶段转换阈值
+        this.phaseChangeHealth = [0.7, 0.35]
         this.isRanged = true
-        this.rangedAttackRange = 750    // 增加攻击范围
-        this.rangedAttackCooldown = 1300 // 减少攻击冷却
-        // 激光攻击
+        this.rangedAttackRange = 760
+        this.rangedAttackCooldown = 1200
+        // 激光扫射
         this.canLaser = true
-        this.laserCooldown = 4500       // 减少激光冷却
-        this.laserDamage = this.damage * 2.2 // 增加激光伤害
+        this.laserCooldown = 5200
+        this.laserDamage = this.damage * 1.9
         this.lastLaserTime = 0
-        // 导弹攻击
+        // 导弹
         this.canMissile = true
-        this.missileCooldown = 6000     // 减少导弹冷却
-        this.missileCount = 4           // 增加导弹数量
+        this.missileCooldown = 6500
+        this.missileCount = 5
         this.lastMissileTime = 0
+        this.fireZoneDuration = 3500
+        // 矩阵过载
+        this.canMatrixOverload = true
+        this.matrixOverloadCooldown = 12000
+        this.matrixOverloadDuration = 4500
+        this.lastMatrixOverload = 0
         // 能量护盾
         this.hasEnergyShield = true
-        this.energyShieldHealth = 200 * difficulty // 增强能量护盾
+        this.energyShieldHealth = 200 * difficulty
         this.maxEnergyShieldHealth = this.energyShieldHealth
-        this.shieldRegenRate = 8 * difficulty // 提升护盾回复
-        this.shieldRegenCooldown = 2500 // 减少护盾回复冷却
+        this.shieldRegenRate = 8 * difficulty
+        this.shieldRegenCooldown = 2500
         this.lastShieldRegen = 0
         // 冲刺攻击
         this.canDash = true
-        this.dashCooldown = 3500        // 减少冲刺冷却
-        this.dashRange = 450            // 增加冲刺范围
-        this.dashSpeed = 700            // 增加冲刺速度
-        this.dashDamage = this.damage * 2.0 // 增加冲刺伤害
+        this.dashCooldown = 3600
+        this.dashRange = 450
+        this.dashSpeed = 720
+        this.dashDamage = this.damage * 2.0
         this.lastDashTime = 0
         break
       case ENEMY_TYPES.SCARAB:
@@ -315,6 +321,135 @@ export class Enemy extends Phaser.Physics.Arcade.Sprite {
         this.bashCooldown = 3800
         this.bashSpeed = 260
         this.lastBash = 0
+        break
+      case ENEMY_TYPES.BLADE_DANCER:
+        this.health = 26 * difficulty
+        this.maxHealth = this.health
+        this.damage = 11 * difficulty
+        this.speed = 150 + (difficulty * 18)
+        this.color = 0xff8ab3
+        this.accentColor = 0xffc9e0
+        this.canDash = true
+        this.dashCooldown = 3800
+        this.dashRange = 220
+        this.dashSpeed = 420
+        this.lastDashTime = 0
+        this.canBackstep = true
+        this.backstepRange = 140
+        this.backstepCooldown = 4200
+        this.backstepSpeed = 360
+        this.lastBackstepTime = 0
+        this.canMultiStrike = true
+        this.multiStrikeHits = 3
+        this.multiStrikeCooldown = 3200
+        this.lastMultiStrike = 0
+        break
+      case ENEMY_TYPES.GROUNDBREAKER:
+        this.health = 55 * difficulty
+        this.maxHealth = this.health
+        this.damage = 15 * difficulty
+        this.speed = 80 + (difficulty * 10)
+        this.color = 0xc27c48
+        this.accentColor = 0xf2c28a
+        this.canGroundSlam = true
+        this.groundSlamCooldown = 4200
+        this.groundSlamRange = 180
+        this.lastGroundSlam = 0
+        this.canThrowAxe = true
+        this.throwCooldown = 3600
+        this.throwRange = 420
+        this.lastThrow = 0
+        this.canRoar = true
+        this.roarCooldown = 6000
+        this.roarDuration = 2000
+        this.lastRoar = 0
+        break
+      case ENEMY_TYPES.VOLT_HUNTER:
+        this.health = 32 * difficulty
+        this.maxHealth = this.health
+        this.damage = 13 * difficulty
+        this.speed = 130 + (difficulty * 16)
+        this.color = 0x5ec7ff
+        this.accentColor = 0xb8e6ff
+        this.isRanged = true
+        this.rangedAttackRange = 520
+        this.rangedAttackCooldown = 1800
+        this.canChargeUp = true
+        this.chargeUpCooldown = 5200
+        this.chargeUpDuration = 2000
+        this.lastChargeUp = 0
+        this.canThrowDisc = true
+        this.discCooldown = 3200
+        this.discBounces = 2
+        this.lastDisc = 0
+        this.canBackstep = true
+        this.backstepRange = 150
+        this.backstepCooldown = 4000
+        this.backstepSpeed = 340
+        this.lastBackstepTime = 0
+        break
+      case ENEMY_TYPES.SHARD_BOMBER:
+        this.health = 30 * difficulty
+        this.maxHealth = this.health
+        this.damage = 14 * difficulty
+        this.speed = 90 + (difficulty * 10)
+        this.color = 0xd8e9ff
+        this.accentColor = 0x9cd3ff
+        this.isRanged = true
+        this.rangedAttackRange = 440
+        this.rangedAttackCooldown = 2200
+        this.canArcBomb = true
+        this.arcBombCooldown = 2600
+        this.arcBombRadius = 90
+        this.lastArcBomb = 0
+        this.canMine = true
+        this.mineCooldown = 4200
+        this.lastMine = 0
+        this.canSuicide = true
+        this.suicideRange = 120
+        this.suicideDamage = this.damage * 1.8
+        break
+      case ENEMY_TYPES.BULWARK:
+        this.health = 65 * difficulty
+        this.maxHealth = this.health
+        this.damage = 12 * difficulty
+        this.speed = 70 + (difficulty * 10)
+        this.color = 0x7bc49f
+        this.accentColor = 0xc7f5dd
+        this.hasFrontShield = true
+        this.shieldReduction = 0.6
+        this.shieldCooldown = 3200
+        this.lastShieldHit = 0
+        this.canBash = true
+        this.bashRange = 170
+        this.bashCooldown = 3600
+        this.bashSpeed = 280
+        this.lastBash = 0
+        this.canSpearCombo = true
+        this.spearComboCooldown = 4200
+        this.spearComboHits = 3
+        this.lastSpearCombo = 0
+        break
+      case ENEMY_TYPES.WRAITHBLADE:
+        this.health = 34 * difficulty
+        this.maxHealth = this.health
+        this.damage = 14 * difficulty
+        this.speed = 140 + (difficulty * 18)
+        this.color = 0xa0b0ff
+        this.accentColor = 0xe2e8ff
+        this.isGhostly = true
+        this.canPhase = true
+        this.phaseCooldown = 5200
+        this.phaseDuration = 1200
+        this.lastPhase = 0
+        this.canHook = true
+        this.hookCooldown = 3400
+        this.hookRange = 360
+        this.lastHook = 0
+        this.canLunge = true
+        this.lungeCooldown = 2600
+        this.lungeRange = 220
+        this.lastLunge = 0
         break
       case ENEMY_TYPES.TANK:
         this.health = 120 * difficulty
@@ -514,6 +649,10 @@ export class Enemy extends Phaser.Physics.Arcade.Sprite {
       } else {
         this.body.setSize(32, 32)
       }
+      // 适度放大碰撞体，避免敌人被墙体或平台嵌入
+      const hitboxPadding = 4
+      this.body.setSize(this.body.width + hitboxPadding, this.body.height + hitboxPadding, true)
+      this.body.setOffset(-(hitboxPadding / 2), -(hitboxPadding / 2))
     }
 
     // 创建敌人图形
@@ -1670,13 +1809,14 @@ export class Enemy extends Phaser.Physics.Arcade.Sprite {
       targetVelocityX = 0
       this.currentMovementState = 'idle'
     } else {
-      // 追踪范围根据敌人类型调整 - 大幅增加追踪范围，让敌人更主动
+      // 追踪范围根据敌人类型调整，并需满足“看见玩家”的条件
       const chaseRange = this.type === ENEMY_TYPES.BOSS ? 1200 : 
                         this.type === ENEMY_TYPES.ELITE ? 1000 : 
                         this.type === ENEMY_TYPES.ARCHER ? 900 : 800
+      const hasSight = this.canSeePlayer(player, chaseRange)
       
-      // 所有敌人都主动追踪玩家，无论距离多远
-      if (onPlatform || this.isFlying) {
+      // 只有看见玩家才追踪
+      if (hasSight && (onPlatform || this.isFlying)) {
         // 始终追踪玩家
         this.currentMovementState = 'chasing'
         // 添加方向判断阈值，避免频繁切换方向
@@ -2145,10 +2285,25 @@ export class Enemy extends Phaser.Physics.Arcade.Sprite {
           this.lastStealthTime = 0
         }
       }
-      // 隐身持续时间
+      // 隐身持续时间 + 闪烁显形（不可完全透明）
       if (this.isStealthed) {
         this.stealthTimer += deltaTime
-        if (this.stealthTimer >= this.stealthDuration) {
+        const flickerCycle = 1800
+        const flicker = this.stealthTimer % flickerCycle
+        // 显形时间更长且完全不透明，隐身阶段也保持可见度
+        const alpha = flicker < 1300 ? 1 : 0.65
+        this.setAlpha(alpha)
+        this.setVisible(true)
+        // 显形时加描边，进一步提示位置
+        if (this.setStrokeStyle) {
+          if (alpha >= 1) {
+            this.setStrokeStyle(2, 0xff00ff, 0.9)
+          } else {
+            this.setStrokeStyle(1, 0xff00ff, 0.65)
+          }
+        }
+        if (this.stealthTimer >= this.stealthDuration + 400) {
+          // 隐身持续时间延长的同时，保证最终现身
           this.deactivateStealth()
         }
       }
@@ -2206,57 +2361,61 @@ export class Enemy extends Phaser.Physics.Arcade.Sprite {
       }
     }
     
-    // BOSS_2 (森林守护者) 特殊能力
+    // BOSS_2 (腐化树灵·枯木) 特殊能力
     if (this.type === ENEMY_TYPES.BOSS_2 && !this.isDead) {
       const distance = Phaser.Math.Distance.Between(this.x, this.y, player.x, player.y)
       
-      // 治疗能力：当生命值低于50%且冷却完成时触发
-      if (this.canHeal) {
-        this.lastHealTime += deltaTime
-        if (this.health < this.maxHealth * 0.5 && this.lastHealTime >= this.healCooldown) {
-          this.performHeal()
-          this.lastHealTime = 0
+      if (this.canGroundSpike) {
+        this.lastGroundSpike += deltaTime
+        if (this.lastGroundSpike >= this.groundSpikeCooldown) {
+          this.performGroundSpike(player)
+          this.lastGroundSpike = 0
         }
       }
       
-      // 藤蔓攻击：近距离范围攻击
-      if (this.canVineAttack) {
-        this.lastVineAttack += deltaTime
-        if (distance <= this.vineAttackRange && this.lastVineAttack >= this.vineAttackCooldown) {
-          this.performVineAttack(player)
-          this.lastVineAttack = 0
+      if (this.canVineSweep) {
+        this.lastVineSweep += deltaTime
+        const playerOnLowerLayer = player?.y >= (this.scene.groundY - 220)
+        if (playerOnLowerLayer && this.lastVineSweep >= this.vineSweepCooldown) {
+          this.performVineSweepAttack(player)
+          this.lastVineSweep = 0
+        }
+      }
+      
+      if (this.canSporeCloud) {
+        this.lastSporeCloud += deltaTime
+        if (this.lastSporeCloud >= this.sporeCooldown) {
+          this.performSporeCloud(player)
+          this.lastSporeCloud = 0
         }
       }
     }
     
-    // BOSS_4 (冰霜领主) 特殊能力
+    // BOSS_4 (寒霜巨像·永冻者) 特殊能力
     if (this.type === ENEMY_TYPES.BOSS_4 && !this.isDead) {
       const distance = Phaser.Math.Distance.Between(this.x, this.y, player.x, player.y)
       
-      // 冰冻攻击：近距离冻结玩家
-      if (this.canFreeze) {
-        this.lastFreezeTime += deltaTime
-        if (distance <= this.freezeRange && this.lastFreezeTime >= this.freezeCooldown) {
-          this.performFreeze(player)
-          this.lastFreezeTime = 0
+      if (this.canShardScatter) {
+        this.lastShardScatter += deltaTime
+        if (this.lastShardScatter >= this.shardCooldown) {
+          this.performShardScatter(player)
+          this.lastShardScatter = 0
         }
       }
       
-      // 冰墙：在周围创建防御墙
-      if (this.canIceWall) {
-        this.lastIceWallTime += deltaTime
-        if (this.lastIceWallTime >= this.iceWallCooldown) {
-          this.performIceWall()
-          this.lastIceWallTime = 0
+      if (this.canAbsoluteZero) {
+        this.lastAbsoluteZero += deltaTime
+        if (this.lastAbsoluteZero >= this.absoluteZeroCooldown) {
+          this.performAbsoluteZero(player)
+          this.lastAbsoluteZero = 0
         }
       }
       
-      // 暴风雪：范围伤害和减速
-      if (this.canBlizzard) {
-        this.lastBlizzardTime += deltaTime
-        if (distance <= 300 && this.lastBlizzardTime >= this.blizzardCooldown) {
-          this.performBlizzard()
-          this.lastBlizzardTime = 0
+      if (this.canShieldSlam) {
+        this.lastShieldSlam += deltaTime
+        if (distance <= 520 && this.lastShieldSlam >= this.shieldSlamCooldown) {
+          this.performIceShieldSlam(player)
+          this.lastShieldSlam = 0
         }
       }
     }
@@ -2268,24 +2427,32 @@ export class Enemy extends Phaser.Physics.Arcade.Sprite {
       // 初始化技能冷却时间
       if (!this.lastLaserTime) this.lastLaserTime = 0
       if (!this.lastMissileTime) this.lastMissileTime = 0
+      if (!this.lastMatrixOverload) this.lastMatrixOverload = 0
       
-      // 导弹攻击冷却
-      if (!this.canMissile) this.canMissile = true
-      if (!this.missileCooldown) this.missileCooldown = 3000
-      
-      // 激光攻击：远距离精准打击
+      // 激光扫射：周期性全屏扫射
       if (this.canLaser) {
         this.lastLaserTime += deltaTime
-        if (distance > 200 && distance <= 700 && this.lastLaserTime >= this.laserCooldown) {
+        if (this.lastLaserTime >= this.laserCooldown) {
           this.performLaserAttack(player)
+          this.lastLaserTime = 0
         }
       }
       
-      // 导弹攻击：范围攻击
+      // 追踪导弹：持续压制
       if (this.canMissile) {
         this.lastMissileTime += deltaTime
-        if (distance <= 500 && this.lastMissileTime >= this.missileCooldown) {
+        if (this.lastMissileTime >= this.missileCooldown) {
           this.performMissileAttack()
+          this.lastMissileTime = 0
+        }
+      }
+      
+      // 矩阵过载：迫使玩家跳上移动平台
+      if (this.canMatrixOverload) {
+        this.lastMatrixOverload += deltaTime
+        if (this.lastMatrixOverload >= this.matrixOverloadCooldown) {
+          this.performMatrixOverload()
+          this.lastMatrixOverload = 0
         }
       }
       
@@ -2297,6 +2464,23 @@ export class Enemy extends Phaser.Physics.Arcade.Sprite {
     if (this.body.velocity.x !== 0) {
       this.setFlipX(this.body.velocity.x < 0)
     }
+  }
+
+  // 简化的视线判定：距离 + 垂直差 + 前方视角
+  canSeePlayer(player, chaseRange = 800) {
+    if (!player) return false
+    // 角色需进入500px内才会被视为“被看见”，降低主动进攻范围
+    chaseRange = Math.min(chaseRange, 500)
+    const dx = player.x - this.x
+    const dy = player.y - this.y
+    const distance = Math.sqrt(dx * dx + dy * dy)
+    if (distance > chaseRange) return false
+    if (Math.abs(dy) > 320) return false
+    const angle = Math.atan2(dy, dx) * (180 / Math.PI)
+    if (this.direction >= 0) {
+      return angle >= -120 && angle <= 120
+    }
+    return angle <= -60 || angle >= 60
   }
 
   takeDamage(damage) {
@@ -4068,6 +4252,142 @@ export class Enemy extends Phaser.Physics.Arcade.Sprite {
     }
   }
   
+  // --- 新版枯木技能 ---
+  performGroundSpike(player) {
+    if (!this.scene || !player || !player.active) return
+    
+    const targetX = player.x
+    const targetY = Math.min(this.scene.groundY - 12, player.y + 18)
+    const warning = this.scene.add.circle(targetX, targetY, this.groundSpikeRadius, 0xff4444, 0.25)
+    warning.setStrokeStyle(3, this.accentColor, 0.9)
+    warning.setDepth(20)
+    
+    this.scene.time.delayedCall(1000, () => {
+      warning.destroy()
+      if (!this.active || this.isDead) return
+      
+      const spike = this.scene.add.rectangle(targetX, targetY, 32, 140, this.color, 0.95)
+      spike.setDepth(20)
+      spike.setOrigin(0.5, 1)
+      this.scene.tweens.add({
+        targets: spike,
+        scaleY: { from: 0.2, to: 1.1 },
+        alpha: { from: 0.3, to: 1 },
+        duration: 180,
+        yoyo: true,
+        onComplete: () => spike.destroy()
+      })
+      
+      const distance = Phaser.Math.Distance.Between(player.x, player.y, targetX, targetY)
+      if (distance <= this.groundSpikeRadius + 8) {
+        player.takeDamage(Math.floor(this.damage * 1.3))
+        if (player.body) {
+          player.body.setVelocityY(-260)
+        }
+      }
+    })
+  }
+  
+  performVineSweepAttack(player) {
+    if (!this.scene || !player || !player.active) return
+    
+    const sweepY = this.scene.groundY - 12
+    const sweepHeight = 80
+    const sweep = this.scene.add.rectangle(this.x, sweepY, 0, sweepHeight, this.accentColor, 0.28)
+    sweep.setOrigin(0.5, 1)
+    sweep.setDepth(18)
+    sweep._hit = false
+    
+    this.scene.tweens.add({
+      targets: sweep,
+      width: this.vineSweepLength,
+      duration: 520,
+      ease: 'Quad.easeOut',
+      onUpdate: () => {
+        if (sweep._hit || !player.active) return
+        const withinX = Math.abs(player.x - sweep.x) <= sweep.width / 2
+        const withinY = player.y >= sweepY - sweepHeight && player.y <= sweepY + 10
+        if (withinX && withinY) {
+          sweep._hit = true
+          player.takeDamage(Math.floor(this.vineSweepDamage))
+          if (player.body) {
+            player.body.setVelocityY(-200)
+          }
+        }
+      },
+      onComplete: () => sweep.destroy()
+    })
+  }
+  
+  performSporeCloud(player) {
+    if (!this.scene || !player || !player.active) return
+    
+    for (let i = 0; i < this.sporeCount; i++) {
+      this.scene.time.delayedCall(i * 160, () => {
+        if (!this.active || this.isDead) return
+        const targetX = player.x + Phaser.Math.Between(-80, 80)
+        const targetY = player.y + Phaser.Math.Between(-20, 20)
+        this.createSporeProjectile(targetX, targetY)
+      })
+    }
+  }
+  
+  createSporeProjectile(targetX, targetY) {
+    const spore = this.scene.add.circle(this.x, this.y - 20, 10, this.accentColor, 0.8)
+    spore.setDepth(12)
+    this.scene.physics.add.existing(spore)
+    spore.body.setAllowGravity(false)
+    spore.body.setCircle(10)
+    
+    const angle = Phaser.Math.Angle.Between(this.x, this.y, targetX, targetY)
+    const speed = 150
+    spore.body.setVelocity(Math.cos(angle) * speed, Math.sin(angle) * speed)
+    
+    const overlapChecker = this.scene.time.addEvent({
+      delay: 60,
+      repeat: 50,
+      callback: () => {
+        // 若场景或玩家不存在（如复活切换），安全退出
+        if (!this.scene) return overlapChecker.remove()
+        const player = this.scene.player
+        if (!spore.active || !player || !player.active) return
+        const distance = Phaser.Math.Distance.Between(spore.x, spore.y, player.x, player.y)
+        if (distance < 24) {
+          this.applySporeDebuff(player)
+          spore.destroy()
+          overlapChecker.remove()
+        }
+      }
+    })
+    
+    this.scene.time.delayedCall(3600, () => {
+      if (spore && spore.active) spore.destroy()
+      overlapChecker.remove()
+    })
+  }
+  
+  applySporeDebuff(player) {
+    if (!player || !player.active) return
+    
+    player.takeDamage(Math.floor(this.sporeDotDamage))
+    const originalSpeed = player.speedMultiplier || 1
+    player.speedMultiplier = Math.min(originalSpeed, this.sporeSlowMultiplier)
+    this.scene.time.delayedCall(this.sporeDotDuration, () => {
+      if (player.active) {
+        player.speedMultiplier = 1
+      }
+    })
+    
+    // 毒素持续伤害
+    for (let i = 1; i <= 3; i++) {
+      this.scene.time.delayedCall(i * 600, () => {
+        if (player.active) {
+          player.takeDamage(Math.floor(this.sporeDotDamage * 0.6))
+        }
+      })
+    }
+  }
+  
   // ========== BOSS_4 (冰霜领主) 特殊能力 ==========
   
   performFreeze(player) {
@@ -4545,7 +4865,8 @@ export class Enemy extends Phaser.Physics.Arcade.Sprite {
   activateStealth() {
     this.isStealthed = true
     this.stealthTimer = 0
-    this.setAlpha(0.3)
+    this.setAlpha(0.9) // 初始隐身保持较高可见度
+    this.setVisible(true)
     this.setTint(0x706fd3)
     
     // 隐身特效
@@ -4800,80 +5121,165 @@ export class Enemy extends Phaser.Physics.Arcade.Sprite {
     this.multiAttackCount--
   }
   
-  // BOSS_6 (机械暴君) 特殊能力
-  performLaserAttack(player) {
-    if (this.canLaser && this.lastLaserTime >= this.laserCooldown) {
-      this.lastLaserTime = 0
-      this.laserActive = true
+  // 寒霜巨像技能实现
+  performShardScatter(player) {
+    if (!this.scene || !player || !player.active) return
+    
+    const baseAngle = Phaser.Math.Angle.Between(this.x, this.y, player.x, player.y)
+    const shardSpeed = 320
+    for (let i = 0; i < this.shardCount; i++) {
+      const t = this.shardCount === 1 ? 0.5 : i / (this.shardCount - 1)
+      const angle = baseAngle - this.shardSpread / 2 + t * this.shardSpread
+      const shard = this.scene.add.triangle(this.x, this.y, 0, -6, 12, 0, 0, 6, 0xa8e8ff, 1)
+      shard.setDepth(18)
+      this.scene.physics.add.existing(shard)
+      shard.body.setAllowGravity(false)
+      shard.body.setSize(12, 12)
+      shard.body.setOffset(-6, -6)
+      shard.body.setVelocity(Math.cos(angle) * shardSpeed, Math.sin(angle) * shardSpeed)
       
-      // 激光伤害和特效
-      const laserDamage = this.laserDamage
-      const laserColor = 0xffff00
-      const laserWidth = 10
-      const laserHeight = 3
+      const destroyShard = () => { if (shard && shard.active) shard.destroy() }
+      this.scene.time.delayedCall(3000, destroyShard)
       
-      // 创建激光效果
-      this.scene.displayText('激光炮！', this.x, this.y - 60, '#ffff00', 24, 1000)
+      if (this.scene.platforms) this.scene.physics.add.collider(shard, this.scene.platforms, destroyShard)
+      if (this.scene.movingPlatforms) this.scene.physics.add.collider(shard, this.scene.movingPlatforms, destroyShard)
       
-      // 计算激光路径
-      const startX = this.x
-      const startY = this.y + 5
-      const endX = player.x
-      const endY = player.y
-      const distance = Phaser.Math.Distance.Between(startX, startY, endX, endY)
-      
-      // 创建激光蓄力效果
-      const chargeEffect = this.scene.add.graphics()
-      chargeEffect.fillStyle(0xffff00, 0.5)
-      chargeEffect.fillCircle(startX, startY, 0)
-      this.scene.add.existing(chargeEffect)
-      
-      this.scene.tweens.add({
-        targets: chargeEffect,
-        scale: 2,
-        alpha: 0,
-        duration: 200,
-        ease: 'Power2',
-        onComplete: () => chargeEffect.destroy()
-      })
-      
-      // 创建激光射线
-      this.scene.time.delayedCall(200, () => {
-        // 创建激光主光束
-        const laser = this.scene.add.graphics()
-        laser.lineStyle(laserWidth, laserColor, 1)
-        laser.beginPath()
-        laser.moveTo(startX, startY)
-        laser.lineTo(endX, endY)
-        laser.stroke()
-        this.scene.add.existing(laser)
-        
-        // 添加激光光晕效果
-        const laserGlow = this.scene.add.graphics()
-        laserGlow.lineStyle(laserWidth + 6, laserColor, 0.3)
-        laserGlow.beginPath()
-        laserGlow.moveTo(startX, startY)
-        laserGlow.lineTo(endX, endY)
-        laserGlow.stroke()
-        this.scene.add.existing(laserGlow)
-        
-        // 创建激光粒子效果
-        this.createLaserBeamParticles(startX, startY, endX, endY)
-        
-        // 激光击中效果和伤害
-        this.scene.time.delayedCall(100, () => {
-          this.createLaserHitEffect(endX, endY)
-          player.takeDamage(laserDamage)
-          laser.destroy()
-          laserGlow.destroy()
-        })
-      })
-      
-      // 激光持续时间
-      this.scene.time.delayedCall(700, () => {
-        this.laserActive = false
+      this.scene.time.addEvent({
+        delay: 40,
+        repeat: 60,
+        callback: () => {
+          if (!shard.active || !player.active) return
+          const distance = Phaser.Math.Distance.Between(shard.x, shard.y, player.x, player.y)
+          if (distance < 20) {
+            player.takeDamage(Math.floor(this.damage * 0.9))
+            if (player.freeze) player.freeze(500)
+            destroyShard()
+          }
+        }
       })
     }
+  }
+  
+  performAbsoluteZero(player) {
+    if (!this.scene || !player || !player.active) return
+    
+    const coverList = []
+    const coverCount = 3
+    const coverWidth = 80
+    const coverHeight = 90
+    
+    for (let i = 0; i < coverCount; i++) {
+      const offset = (i - 1) * 120 + Phaser.Math.Between(-30, 30)
+      const cover = this.scene.add.rectangle(
+        player.x + offset,
+        this.scene.groundY - 40,
+        coverWidth,
+        coverHeight,
+        0xb8e9ff,
+        0.85
+      )
+      cover.setDepth(25)
+      this.scene.physics.add.existing(cover, true)
+      coverList.push(cover)
+      this.scene.tweens.add({
+        targets: cover,
+        alpha: { from: 0.3, to: 0.9 },
+        duration: 500,
+        yoyo: true
+      })
+      this.scene.time.delayedCall(this.absoluteZeroCharge + 3000, () => cover.destroy())
+    }
+    
+    this.scene.showFloatingText(this.x, this.y - 80, '绝对零度蓄力...', '#cceeff')
+    
+    this.scene.time.delayedCall(this.absoluteZeroCharge, () => {
+      if (!player.active) return
+      let protectedByCover = false
+      coverList.forEach(cover => {
+        if (cover && cover.active) {
+          const withinX = Math.abs(player.x - cover.x) <= (cover.width / 2 + 12)
+          if (withinX) protectedByCover = true
+        }
+      })
+      
+      if (!protectedByCover) {
+        player.takeDamage(Math.floor(this.damage * 1.1))
+        if (player.freeze) player.freeze(this.absoluteZeroFreezeDuration)
+      } else {
+        this.scene.showFloatingText(player.x, player.y - 40, '掩体抵挡寒流', '#66e0ff')
+      }
+    })
+  }
+  
+  performIceShieldSlam(player) {
+    if (!this.scene || !player || !player.active) return
+    
+    const dropTargets = [player.x, player.x + 140 * (Math.random() > 0.5 ? 1 : -1)]
+    dropTargets.forEach(targetX => {
+      const shield = this.scene.add.rectangle(targetX, this.y - 280, 80, 40, 0x5cc5ff, 0.9)
+      shield.setDepth(22)
+      this.scene.tweens.add({
+        targets: shield,
+        y: this.scene.groundY - 10,
+        duration: 550,
+        ease: 'Quad.easeIn',
+        onComplete: () => {
+          const wave = this.scene.add.rectangle(targetX, this.scene.groundY - 6, 0, 24, 0xa8e8ff, 0.35)
+          wave.setOrigin(0.5, 1)
+          wave.setDepth(22)
+          let hit = false
+          this.scene.tweens.add({
+            targets: wave,
+            width: 360,
+            duration: 300,
+            onUpdate: () => {
+              if (hit || !player.active) return
+              const withinX = Math.abs(player.x - wave.x) <= wave.width / 2
+              const withinY = player.y >= this.scene.groundY - 90
+              if (withinX && withinY) {
+                hit = true
+                player.takeDamage(Math.floor(this.damage * 1.05))
+                if (player.body) player.body.setVelocityY(-240)
+              }
+            },
+            onComplete: () => wave.destroy()
+          })
+          shield.destroy()
+        }
+      })
+    })
+  }
+  
+  // BOSS_6 (机械暴君) 特殊能力
+  performLaserAttack(player) {
+    if (!this.scene || !this.canLaser) return
+    
+    const sceneWidth = this.scene.scale?.width || this.scene.game.config.width || 800
+    const sceneHeight = this.scene.scale?.height || this.scene.game.config.height || 600
+    const beamWidth = sceneWidth * 0.5
+    const beamHeight = 90
+    const fromTop = Math.random() > 0.5
+    const startY = fromTop ? -beamHeight : sceneHeight + beamHeight
+    const endY = fromTop ? sceneHeight + beamHeight : -beamHeight
+    
+    const beam = this.scene.add.rectangle(this.scene.cameras.main.centerX, startY, beamWidth, beamHeight, 0xff2222, 0.45)
+    beam.setDepth(30)
+    beam._hit = false
+    this.scene.tweens.add({
+      targets: beam,
+      y: endY,
+      duration: 1200,
+      ease: 'Quad.easeInOut',
+      onUpdate: () => {
+        if (!player || !player.active || beam._hit) return
+        const bounds = beam.getBounds()
+        if (Phaser.Geom.Rectangle.Contains(bounds, player.x, player.y)) {
+          beam._hit = true
+          player.takeDamage(Math.floor(this.laserDamage))
+        }
+      },
+      onComplete: () => beam.destroy()
+    })
   }
   
   // 创建激光光束粒子效果
@@ -4903,56 +5309,113 @@ export class Enemy extends Phaser.Physics.Arcade.Sprite {
       })
     }
   }
+
+  /**
+   * 兼容 Phaser 粒子接口（旧版 createEmitter / 新版 addEmitter）
+   */
+  safeCreateEmitter(particles, config) {
+    if (!particles || !config) return null
+    const candidates = [
+      particles.addEmitter,
+      particles.emitters && particles.emitters.add,
+      particles.createEmitter
+    ]
+    for (const fn of candidates) {
+      if (!fn) continue
+      try {
+        return fn.call(particles, config)
+      } catch (err) {
+        // 如果此接口不可用，尝试下一个，防止抛错导致卡死
+        continue
+      }
+    }
+    // 所有接口都不可用时，返回null，不再创建粒子（避免卡死）
+    return null
+  }
   
   createLaserHitEffect(x, y) {
+    // 安全检查：确保场景和场景对象存在
+    if (!this.scene || !this.scene.add || !this.scene.active) {
+      console.warn('[Enemy] createLaserHitEffect: 场景不存在或已销毁')
+      return
+    }
+    
     // 激光击中特效 - 主爆炸
-    const hitParticles = this.scene.add.particles('pixel')
-    const hitEmitter = hitParticles.createEmitter({
-      x: x,
-      y: y,
-      speed: { min: -400, max: 400 },
-      angle: { min: 0, max: 360 },
-      scale: { start: 3, end: 0 },
-      alpha: { start: 1, end: 0 },
-      lifespan: 600,
-      quantity: 25,
-      tint: [0xffff00, 0xffa500, 0xffffff]
-    })
+    let hitParticles = null
+    try {
+      hitParticles = this.scene.add.particles('pixel')
+      if (hitParticles) {
+        this.safeCreateEmitter(hitParticles, {
+          x: x,
+          y: y,
+          speed: { min: -400, max: 400 },
+          angle: { min: 0, max: 360 },
+          scale: { start: 3, end: 0 },
+          alpha: { start: 1, end: 0 },
+          lifespan: 600,
+          quantity: 25,
+          tint: [0xffff00, 0xffa500, 0xffffff]
+        })
+      }
+    } catch (e) {
+      console.warn('[Enemy] 创建激光命中粒子失败:', e)
+    }
     
     // 闪光冲击波
-    const shockwave = this.scene.add.graphics()
-    shockwave.fillStyle(0xffff00, 0.8)
-    shockwave.fillCircle(x, y, 0)
-    this.scene.add.existing(shockwave)
-    
-    this.scene.tweens.add({
-      targets: shockwave,
-      scale: 3,
-      alpha: 0,
-      duration: 500,
-      ease: 'Power2',
-      onComplete: () => shockwave.destroy()
-    })
+    try {
+      const shockwave = this.scene.add.graphics()
+      if (shockwave) {
+        shockwave.fillStyle(0xffff00, 0.8)
+        shockwave.fillCircle(x, y, 0)
+        this.scene.add.existing(shockwave)
+        
+        this.scene.tweens.add({
+          targets: shockwave,
+          scale: 3,
+          alpha: 0,
+          duration: 500,
+          ease: 'Power2',
+          onComplete: () => {
+            if (shockwave && shockwave.destroy) shockwave.destroy()
+          }
+        })
+      }
+    } catch (e) {
+      console.warn('[Enemy] 创建激光冲击波失败:', e)
+    }
     
     // 二次爆炸效果
-    this.scene.time.delayedCall(150, () => {
-      const secondaryParticles = this.scene.add.particles('pixel')
-      const secondaryEmitter = secondaryParticles.createEmitter({
-        x: x,
-        y: y,
-        speed: { min: -200, max: 200 },
-        angle: { min: 0, max: 360 },
-        scale: { start: 2, end: 0 },
-        alpha: { start: 1, end: 0 },
-        lifespan: 400,
-        quantity: 15,
-        tint: [0xffa500, 0xff4500]
+    if (this.scene.time && this.scene.time.delayedCall) {
+      this.scene.time.delayedCall(150, () => {
+        if (!this.scene || !this.scene.add || !this.scene.active) return
+        try {
+          const secondaryParticles = this.scene.add.particles('pixel')
+          if (secondaryParticles) {
+            this.safeCreateEmitter(secondaryParticles, {
+              x: x,
+              y: y,
+              speed: { min: -200, max: 200 },
+              angle: { min: 0, max: 360 },
+              scale: { start: 2, end: 0 },
+              alpha: { start: 1, end: 0 },
+              lifespan: 400,
+              quantity: 15,
+              tint: [0xffa500, 0xff4500]
+            })
+            
+            if (this.scene.time && this.scene.time.delayedCall) {
+              this.scene.time.delayedCall(400, () => {
+                if (secondaryParticles && secondaryParticles.destroy) {
+                  secondaryParticles.destroy()
+                }
+              })
+            }
+          }
+        } catch (e) {
+          console.warn('[Enemy] 创建二次爆炸粒子失败:', e)
+        }
       })
-      
-      this.scene.time.delayedCall(400, () => {
-        secondaryParticles.destroy()
-      })
-    })
+    }
     
     // 震动效果
     if (this.scene.cameras.main) {
@@ -4965,187 +5428,308 @@ export class Enemy extends Phaser.Physics.Arcade.Sprite {
   }
   
   performMissileAttack() {
-    if (this.canMissile && this.lastMissileTime >= this.missileCooldown) {
-      this.lastMissileTime = 0
+    if (!this.canMissile || !this.scene) return
+    
+    const missileCount = this.missileCount || 5
+    const missileDamage = this.damage * 1.4
+    const player = this.scene.player
+    const baseX = player?.x || this.x
+    const groundY = this.scene.groundY || (this.y + 200)
+    
+    for (let i = 0; i < missileCount; i++) {
+      const targetX = baseX + Phaser.Math.Between(-180, 180)
+      const startY = this.y - 240
+      const missile = this.scene.add.graphics()
+      missile.fillStyle(0x444444, 1)
+      missile.fillRect(-6, -3, 12, 6)
+      missile.fillStyle(0xff0000, 1)
+      missile.fillRect(6, -2, 4, 4)
+      missile.fillStyle(0xffff00, 1)
+      missile.fillRect(10, 0, 3, 1)
+      missile.setPosition(this.x, startY)
+      missile.setDepth(16)
       
-      // 发射多枚导弹
-      const missileCount = 8
-      const missileDamage = this.damage * 1.5
-      
-      this.scene.displayText('导弹齐射！', this.x, this.y - 60, '#ff4500', 24, 1000)
-      
-      // 导弹发射位置
-      const launchPoints = [
-        { x: this.x - 10, y: this.y + 10 },
-        { x: this.x + 10, y: this.y + 10 }
-      ]
-      
-      for (let i = 0; i < missileCount; i++) {
-        // 计算导弹角度和目标位置
-        const angle = (i / missileCount) * Math.PI * 2
-        const targetX = this.x + Math.cos(angle) * 300
-        const targetY = this.y + Math.sin(angle) * 300
-        
-        // 选择发射点
-        const launchPoint = launchPoints[i % 2]
-        
-        // 创建导弹图形
-        const missile = this.scene.add.graphics()
-        missile.fillStyle(0x444444, 1)
-        missile.fillRect(0, -3, 8, 6) // 导弹主体
-        missile.fillStyle(0xff0000, 1)
-        missile.fillRect(8, -2, 3, 4) // 导弹头部
-        missile.fillStyle(0xffff00, 1)
-        missile.fillRect(11, 0, 5, 1) // 导弹尾焰
-        missile.setPosition(launchPoint.x, launchPoint.y)
-        missile.rotation = angle
-        this.scene.add.existing(missile)
-        
-        // 导弹速度
-        const speed = 250
-        const velocityX = Math.cos(angle) * speed
-        const velocityY = Math.sin(angle) * speed
-        
-        // 导弹发射动画
-        this.scene.tweens.add({
-          targets: missile,
-          scale: { from: 0.5, to: 1 },
-          duration: 100,
-          ease: 'Power2'
-        })
-        
-        // 创建导弹尾焰效果
-        const trailTimer = this.scene.time.addEvent({
-          delay: 30,
-          repeat: -1,
-          callback: () => {
-            if (missile && missile.active) {
-              const trailX = missile.x - Math.cos(angle) * 8
-              const trailY = missile.y - Math.sin(angle) * 8
-              
-              const colors = [0xffa500, 0xff4500, 0xffff00]
-              const color = colors[Phaser.Math.Between(0, colors.length - 1)]
-              
-              const trailParticle = this.scene.add.circle(trailX, trailY, 2, color)
-              trailParticle.setAlpha(Phaser.Math.FloatBetween(0.5, 0.8))
-              this.scene.add.existing(trailParticle)
-              
-              this.scene.tweens.add({
-                targets: trailParticle,
-                x: trailX - Math.cos(angle) * 10,
-                y: trailY - Math.sin(angle) * 10,
-                alpha: 0,
-                scale: 0,
-                duration: 200,
-                ease: 'Power2',
-                onComplete: () => trailParticle.destroy()
-              })
-            } else {
-              trailTimer.remove()
-            }
+      const dropDuration = 900 + Phaser.Math.Between(-150, 150)
+      const tween = this.scene.tweens.add({
+        targets: missile,
+        x: targetX,
+        y: groundY - 18,
+        duration: dropDuration,
+        ease: 'Quad.easeIn',
+        onUpdate: () => {
+          if (!player || !player.active || !missile.active) return
+          const distance = Phaser.Math.Distance.Between(missile.x, missile.y, player.x, player.y)
+          if (distance < 26) {
+            this.createMissileExplosion(missile.x, missile.y, true)
+            player.takeDamage(Math.floor(missileDamage))
+            tween.stop()
+            missile.destroy()
           }
-        })
-        
-        // 导弹移动和碰撞检测
-        this.scene.time.delayedCall(50, () => {
-          const missileTween = this.scene.tweens.add({
-            targets: missile,
-            x: '+=' + (velocityX * 3),
-            y: '+=' + (velocityY * 3),
-            duration: 3000,
-            ease: 'Linear',
-            onComplete: () => {
-              if (missile && missile.active) {
-                this.createMissileExplosion(missile.x + 3, missile.y + 6)
-                missile.destroy()
-              }
-              trailTimer.remove()
-            }
-          })
-          
-          // 检测导弹与玩家碰撞
-          this.scene.time.addEvent({
-            delay: 50,
-            repeat: 60,
-            callback: () => {
-              if (missile && missile.active && this.scene.player) {
-                const distance = Phaser.Math.Distance.Between(
-                  missile.x + 3, missile.y + 6,
-                  this.scene.player.x, this.scene.player.y
-                )
-                
-                if (distance < 25) {
-                  this.createMissileExplosion(missile.x + 3, missile.y + 6)
-                  this.scene.player.takeDamage(missileDamage)
-                  missileTween.stop()
-                  missile.destroy()
-                  trailTimer.remove()
-                }
-              }
-            }
-          })
-        }, [], this)
-      }
+        },
+        onComplete: () => {
+          if (missile && missile.active) {
+            this.createMissileExplosion(missile.x, missile.y, true)
+            missile.destroy()
+          }
+        }
+      })
     }
   }
   
-  createMissileExplosion(x, y) {
-    // 导弹爆炸特效 - 主爆炸
-    const explosionParticles = this.scene.add.particles('pixel')
-    const explosionEmitter = explosionParticles.createEmitter({
-      x: x,
-      y: y,
-      speed: { min: -300, max: 300 },
-      angle: { min: 0, max: 360 },
-      scale: { start: 2, end: 0 },
-      alpha: { start: 1, end: 0 },
-      lifespan: 500,
-      quantity: 20,
-      tint: [0xff4500, 0xffa500, 0xffff00]
-    })
-    
-    // 爆炸火球
-    const fireball = this.scene.add.graphics()
-    fireball.fillStyle(0xff4500, 1)
-    fireball.fillCircle(x, y, 0)
-    this.scene.add.existing(fireball)
-    
-    this.scene.tweens.add({
-      targets: fireball,
-      scale: 2,
-      alpha: 0,
-      duration: 300,
-      ease: 'Power2',
-      onComplete: () => fireball.destroy()
-    })
-    
-    // 烟雾效果
-    this.scene.time.delayedCall(100, () => {
-      const smokeParticles = this.scene.add.particles('pixel')
-      const smokeEmitter = smokeParticles.createEmitter({
-        x: x,
-        y: y,
-        speed: { min: -100, max: 100 },
-        angle: { min: 0, max: 360 },
-        scale: { start: 1, end: 3 },
-        alpha: { start: 0.5, end: 0 },
-        lifespan: 800,
-        quantity: 10,
-        tint: 0x888888
-      })
-      
-      this.scene.time.delayedCall(800, () => {
-        smokeParticles.destroy()
-      })
-    })
-    
-    // 震动效果
-    if (this.scene.cameras.main) {
-      this.scene.cameras.main.shake(100, 0.01)
+  createMissileExplosion(x, y, spawnFireZone = false) {
+    // 安全检查：确保场景和场景对象存在
+    if (!this.scene || !this.scene.add || !this.scene.active) {
+      console.warn('[Enemy] createMissileExplosion: 场景不存在或已销毁')
+      return
     }
     
-    this.scene.time.delayedCall(500, () => {
-      explosionParticles.destroy()
+    // 导弹爆炸特效 - 主爆炸
+    let explosionParticles = null
+    try {
+      explosionParticles = this.scene.add.particles('pixel')
+      if (explosionParticles) {
+        this.safeCreateEmitter(explosionParticles, {
+          x: x,
+          y: y,
+          speed: { min: -300, max: 300 },
+          angle: { min: 0, max: 360 },
+          scale: { start: 2, end: 0 },
+          alpha: { start: 1, end: 0 },
+          lifespan: 500,
+          quantity: 20,
+          tint: [0xff4500, 0xffa500, 0xffff00]
+        })
+      }
+    } catch (e) {
+      console.warn('[Enemy] 创建爆炸粒子失败:', e)
+    }
+    
+    // 爆炸火球
+    try {
+      const fireball = this.scene.add.graphics()
+      if (fireball) {
+        fireball.fillStyle(0xff4500, 1)
+        fireball.fillCircle(x, y, 0)
+        this.scene.add.existing(fireball)
+        
+        this.scene.tweens.add({
+          targets: fireball,
+          scale: 2,
+          alpha: 0,
+          duration: 300,
+          ease: 'Power2',
+          onComplete: () => {
+            if (fireball && fireball.destroy) fireball.destroy()
+          }
+        })
+      }
+    } catch (e) {
+      console.warn('[Enemy] 创建爆炸火球失败:', e)
+    }
+    
+    // 烟雾效果
+    if (this.scene.time && this.scene.time.delayedCall) {
+      this.scene.time.delayedCall(100, () => {
+        if (!this.scene || !this.scene.add || !this.scene.active) return
+        try {
+          const smokeParticles = this.scene.add.particles('pixel')
+          if (smokeParticles) {
+            this.safeCreateEmitter(smokeParticles, {
+              x: x,
+              y: y,
+              speed: { min: -100, max: 100 },
+              angle: { min: 0, max: 360 },
+              scale: { start: 1, end: 3 },
+              alpha: { start: 0.5, end: 0 },
+              lifespan: 800,
+              quantity: 10,
+              tint: 0x888888
+            })
+            
+            if (this.scene.time && this.scene.time.delayedCall) {
+              this.scene.time.delayedCall(800, () => {
+                if (smokeParticles && smokeParticles.destroy) {
+                  smokeParticles.destroy()
+                }
+              })
+            }
+          }
+        } catch (e) {
+          console.warn('[Enemy] 创建烟雾粒子失败:', e)
+        }
+      })
+    }
+    
+    // 震动效果
+    if (this.scene.cameras && this.scene.cameras.main) {
+      try {
+        this.scene.cameras.main.shake(100, 0.01)
+      } catch (e) {
+        // 静默处理震动失败
+      }
+    }
+    
+    if (spawnFireZone) {
+      this.createFireZone(x, y)
+    }
+    
+    // 延迟清理爆炸粒子
+    if (this.scene.time && this.scene.time.delayedCall) {
+      this.scene.time.delayedCall(500, () => {
+        if (!this.scene || !this.scene.active) return
+        if (explosionParticles && explosionParticles.destroy) {
+          explosionParticles.destroy()
+        }
+      })
+    }
+  }
+  
+  createFireZone(x, y) {
+    // 安全检查：确保场景和场景对象存在
+    if (!this.scene || !this.scene.add || !this.scene.active || !this.scene.time) {
+      console.warn('[Enemy] createFireZone: 场景不存在或已销毁')
+      return
+    }
+    
+    const width = 180
+    let zone = null
+    try {
+      zone = this.scene.add.rectangle(x, this.scene.groundY - 8, width, 26, 0xff3300, 0.35)
+      if (!zone) return
+      zone.setDepth(8)
+    } catch (e) {
+      console.warn('[Enemy] 创建火焰区域失败:', e)
+      return
+    }
+    
+    const duration = this.fireZoneDuration || 3500
+    let ticks = Math.floor(duration / 400)
+    const tickDamage = Math.floor(this.damage * 0.35)
+    
+    let damageTimer = null
+    try {
+      damageTimer = this.scene.time.addEvent({
+        delay: 400,
+        repeat: ticks,
+        callback: () => {
+          // 多重安全检查：场景、玩家、区域都必须存在
+          if (!this.scene || !this.scene.active) {
+            if (damageTimer) damageTimer.remove()
+            return
+          }
+          if (!this.scene.player || !this.scene.player.active) return
+          if (!zone || !zone.active) {
+            if (damageTimer) damageTimer.remove()
+            return
+          }
+          const player = this.scene.player
+          const withinX = Math.abs(player.x - zone.x) <= width / 2
+          const withinY = Math.abs(player.y - zone.y) <= 32
+          if (withinX && withinY) {
+            try {
+              player.takeDamage(tickDamage)
+            } catch (e) {
+              console.warn('[Enemy] 火焰区域伤害失败:', e)
+            }
+          }
+        }
+      })
+    } catch (e) {
+      console.warn('[Enemy] 创建火焰区域定时器失败:', e)
+      if (zone && zone.destroy) zone.destroy()
+      return
+    }
+    
+    try {
+      this.scene.tweens.add({
+        targets: zone,
+        alpha: { from: 0.4, to: 0.1 },
+        duration,
+        onComplete: () => {
+          if (zone && zone.destroy) zone.destroy()
+          if (damageTimer && damageTimer.remove) damageTimer.remove()
+        }
+      })
+    } catch (e) {
+      console.warn('[Enemy] 创建火焰区域动画失败:', e)
+      if (zone && zone.destroy) zone.destroy()
+      if (damageTimer && damageTimer.remove) damageTimer.remove()
+    }
+  }
+  
+  performMatrixOverload() {
+    // 安全检查：确保场景和场景对象存在
+    if (!this.scene || !this.scene.add || !this.scene.active || !this.scene.time) {
+      console.warn('[Enemy] performMatrixOverload: 场景不存在或已销毁')
+      return
+    }
+    if (!this.scene.player || !this.scene.cameras || !this.scene.cameras.main) return
+    
+    const duration = this.matrixOverloadDuration || 4500
+    let warning = null
+    try {
+      warning = this.scene.add.rectangle(this.scene.cameras.main.centerX, this.scene.groundY - 16, this.scene.scale.width, 40, 0xff2222, 0.18)
+      if (!warning) return
+      warning.setDepth(5)
+    } catch (e) {
+      console.warn('[Enemy] 创建矩阵过载警告失败:', e)
+      return
+    }
+    
+    const tickDamage = Math.floor(this.damage * 0.8)
+    let tickEvent = null
+    try {
+      tickEvent = this.scene.time.addEvent({
+        delay: 500,
+        repeat: Math.floor(duration / 500),
+        callback: () => {
+          // 多重安全检查：场景、玩家都必须存在
+          if (!this.scene || !this.scene.active) {
+            if (tickEvent) tickEvent.remove()
+            return
+          }
+          if (!this.scene.player || !this.scene.player.active) return
+          try {
+            const safe = this.isPlayerOnMovingPlatform(this.scene.player)
+            if (!safe) {
+              this.scene.player.takeDamage(tickDamage)
+            }
+          } catch (e) {
+            console.warn('[Enemy] 矩阵过载伤害失败:', e)
+          }
+        }
+      })
+    } catch (e) {
+      console.warn('[Enemy] 创建矩阵过载定时器失败:', e)
+      if (warning && warning.destroy) warning.destroy()
+      return
+    }
+    
+    try {
+      this.scene.tweens.add({
+        targets: warning,
+        alpha: { from: 0.2, to: 0.05 },
+        y: '-=6',
+        duration,
+        onComplete: () => {
+          if (warning && warning.destroy) warning.destroy()
+          if (tickEvent && tickEvent.remove) tickEvent.remove()
+        }
+      })
+    } catch (e) {
+      console.warn('[Enemy] 创建矩阵过载动画失败:', e)
+      if (warning && warning.destroy) warning.destroy()
+      if (tickEvent && tickEvent.remove) tickEvent.remove()
+    }
+  }
+  
+  isPlayerOnMovingPlatform(player) {
+    if (!this.scene.movingPlatforms || !this.scene.movingPlatforms.getChildren) return false
+    const platforms = this.scene.movingPlatforms.getChildren().filter(p => p && p.visible && p.alpha >= 0.1)
+    return platforms.some(p => {
+      const halfW = (p.displayWidth || 0) / 2
+      const halfH = (p.displayHeight || 0) / 2
+      return Math.abs(player.x - p.x) <= halfW + 8 && Math.abs(player.y - p.y) <= halfH + 20
     })
   }
   
@@ -5186,54 +5770,89 @@ export class Enemy extends Phaser.Physics.Arcade.Sprite {
   }
   
   createPhaseChangeEffect() {
+    // 安全检查：确保场景和场景对象存在
+    if (!this.scene || !this.scene.add || !this.scene.active) {
+      console.warn('[Enemy] createPhaseChangeEffect: 场景不存在或已销毁')
+      return
+    }
+    
     // 阶段转换特效 - 中心能量爆发
-    const energyParticles = this.scene.add.particles('pixel')
-    const energyEmitter = energyParticles.createEmitter({
-      x: this.x,
-      y: this.y,
-      speed: { min: -400, max: 400 },
-      angle: { min: 0, max: 360 },
-      scale: { start: 3, end: 0 },
-      alpha: { start: 1, end: 0 },
-      lifespan: 1000,
-      quantity: 30,
-      tint: [0x00ffff, 0x0088ff, 0x88ffff, 0xffffff]
-    })
+    let energyParticles = null
+    try {
+      energyParticles = this.scene.add.particles('pixel')
+      if (energyParticles) {
+        this.safeCreateEmitter(energyParticles, {
+          x: this.x,
+          y: this.y,
+          speed: { min: -400, max: 400 },
+          angle: { min: 0, max: 360 },
+          scale: { start: 3, end: 0 },
+          alpha: { start: 1, end: 0 },
+          lifespan: 1000,
+          quantity: 30,
+          tint: [0x00ffff, 0x0088ff, 0x88ffff, 0xffffff]
+        })
+      }
+    } catch (e) {
+      console.warn('[Enemy] 创建阶段转换粒子失败:', e)
+    }
     
     // 能量光环效果
-    this.scene.time.delayedCall(100, () => {
-      const aura = this.scene.add.graphics()
-      aura.fillStyle(0x00ffff, 0.3)
-      aura.fillCircle(this.x, this.y, 0)
-      this.scene.add.existing(aura)
-      
-      this.scene.tweens.add({
-        targets: aura,
-        scale: 3,
-        alpha: 0,
-        duration: 800,
-        ease: 'Power2',
-        onComplete: () => aura.destroy()
+    if (this.scene.time && this.scene.time.delayedCall) {
+      this.scene.time.delayedCall(100, () => {
+        if (!this.scene || !this.scene.add || !this.scene.active) return
+        try {
+          const aura = this.scene.add.graphics()
+          if (aura) {
+            aura.fillStyle(0x00ffff, 0.3)
+            aura.fillCircle(this.x, this.y, 0)
+            this.scene.add.existing(aura)
+            
+            this.scene.tweens.add({
+              targets: aura,
+              scale: 3,
+              alpha: 0,
+              duration: 800,
+              ease: 'Power2',
+              onComplete: () => {
+                if (aura && aura.destroy) aura.destroy()
+              }
+            })
+          }
+        } catch (e) {
+          console.warn('[Enemy] 创建能量光环失败:', e)
+        }
       })
-    })
+    }
     
     // 多重冲击波
-    for (let i = 0; i < 3; i++) {
-      this.scene.time.delayedCall(i * 200, () => {
-        const wave = this.scene.add.graphics()
-        wave.lineStyle(4, 0x00ffff, 0.7)
-        wave.strokeCircle(this.x, this.y, 0)
-        this.scene.add.existing(wave)
-        
-        this.scene.tweens.add({
-          targets: wave,
-          scale: 2 + i * 0.5,
-          alpha: 0,
-          duration: 600,
-          ease: 'Power2',
-          onComplete: () => wave.destroy()
+    if (this.scene.time && this.scene.time.delayedCall) {
+      for (let i = 0; i < 3; i++) {
+        this.scene.time.delayedCall(i * 200, () => {
+          if (!this.scene || !this.scene.add || !this.scene.active) return
+          try {
+            const wave = this.scene.add.graphics()
+            if (wave) {
+              wave.lineStyle(4, 0x00ffff, 0.7)
+              wave.strokeCircle(this.x, this.y, 0)
+              this.scene.add.existing(wave)
+              
+              this.scene.tweens.add({
+                targets: wave,
+                scale: 2 + i * 0.5,
+                alpha: 0,
+                duration: 600,
+                ease: 'Power2',
+                onComplete: () => {
+                  if (wave && wave.destroy) wave.destroy()
+                }
+              })
+            }
+          } catch (e) {
+            console.warn('[Enemy] 创建冲击波失败:', e)
+          }
         })
-      })
+      }
     }
     
     // Boss强化发光效果

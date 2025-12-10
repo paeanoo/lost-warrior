@@ -183,6 +183,16 @@ export class GameScene extends Phaser.Scene {
   create() {
     // 重新加载玩家数据，确保武器升级等数据是最新的（从商店返回时）
     this.playerData = Storage.getOrCreatePlayerData()
+    // 音频保护：禁用 Phaser 自动挂起/恢复，避免 closed AudioContext 抛错
+    if (this.sound) {
+      this.sound.pauseOnBlur = false
+      this.sound.pauseOnHide = false
+      const ctx = this.sound.context
+      if (ctx && ctx.state === 'closed') {
+        // 彻底关闭已失效的上下文，防止后续 resume/suspend 调用
+        try { ctx.close?.() } catch (e) {}
+      }
+    }
     
     // 更新世界高度以适应实际窗口高度
     const gameHeight = this.scale.gameSize.height || window.innerHeight || 720
@@ -970,11 +980,12 @@ export class GameScene extends Phaser.Scene {
     const baseHeight = 24
     const displayWidth = baseWidth * scaleX
     const displayHeight = baseHeight * scaleY
+    const collisionPadding = 4 // 增加墙体/平台的碰撞厚度，防止角色卡入
     
     // 立即设置碰撞体大小
     if (platform.body && platform.body.setSize) {
-      platform.body.setSize(displayWidth, displayHeight, true)
-      platform.body.setOffset(0, 0)
+      platform.body.setSize(displayWidth + collisionPadding, displayHeight + collisionPadding, true)
+      platform.body.setOffset(-collisionPadding / 2, -collisionPadding / 2)
       platform.refreshBody()
       
       // 延迟一帧后使用实际显示尺寸（更准确）
@@ -989,17 +1000,17 @@ export class GameScene extends Phaser.Scene {
         const actualDisplayHeight = platform.displayHeight || displayHeight
         
         // 碰撞体必须精确匹配视觉大小，不能超出（防止空气墙）
-        platform.body.setSize(actualDisplayWidth, actualDisplayHeight, true)
-        platform.body.setOffset(0, 0)
+        platform.body.setSize(actualDisplayWidth + collisionPadding, actualDisplayHeight + collisionPadding, true)
+        platform.body.setOffset(-collisionPadding / 2, -collisionPadding / 2)
         platform.refreshBody()
         
         // 强制验证：如果碰撞体超出视觉边界，修正它（防止空气墙）
         if (platform.body.width > actualDisplayWidth + 1 || platform.body.height > actualDisplayHeight + 1) {
-          platform.body.setSize(actualDisplayWidth, actualDisplayHeight, true)
-        platform.body.setOffset(0, 0)
+          platform.body.setSize(actualDisplayWidth + collisionPadding, actualDisplayHeight + collisionPadding, true)
+        platform.body.setOffset(-collisionPadding / 2, -collisionPadding / 2)
         platform.refreshBody()
-      }
-      
+        }
+        
         // 最终检查：如果平台仍然不可见或缺少纹理，销毁它（防止空气墙）
         if (!platform.visible || platform.alpha < 0.1 || !platform.texture || !platform.texture.key) {
           console.error(`平台在延迟检查时仍不可见（空气墙），立即销毁: x=${x}, y=${y}, visible=${platform.visible}, alpha=${platform.alpha}`)
@@ -1694,14 +1705,33 @@ export class GameScene extends Phaser.Scene {
     const safetyScale = 2.8
     const safetyWidth = 100 * safetyScale
     const safetyStep = Math.max(80, safetyWidth * 0.6) // 有重叠
-    for (let x = 120; x < this.worldWidth - 80; x += safetyStep) {
-      this.spawnPlatform(x, groundY, safetyScale, 1, 0)
+    const spawnGroundLineWithGaps = (startX, endX, step, gapEvery = 6, gapSizeMultiplier = 1.6) => {
+      let x = startX
+      let counter = 0
+      while (x < endX) {
+        const allowGap = x > startX + safetyWidth && x < endX - 400
+        const makeGap = allowGap && (counter % gapEvery === gapEvery - 1)
+        if (makeGap) {
+          // 跳过一段形成可见缺口（保持在可跳跃范围内）
+          x += step * gapSizeMultiplier
+          counter++
+          continue
+        }
+        this.spawnPlatform(x, groundY, safetyScale, 1, 0)
+        x += step
+        counter++
+      }
     }
+    spawnGroundLineWithGaps(120, this.worldWidth - 80, safetyStep)
     // 额外加密终点前 1400px，确保接近传送门绝无断路
     const approachEnd = this.worldWidth - 200
-    for (let x = Math.max(120, approachEnd - 1400); x < approachEnd - 40; x += Math.max(60, safetyStep * 0.6)) {
-      this.spawnPlatform(x, groundY, safetyScale, 1, 0)
-    }
+    spawnGroundLineWithGaps(
+      Math.max(120, approachEnd - 1400),
+      approachEnd - 40,
+      Math.max(60, safetyStep * 0.6),
+      5,
+      1.3
+    )
 
     if (processedLevelData?.interactiveObjects?.length) {
       this.applyInteractiveObjects(processedLevelData.interactiveObjects, layerHeights)
@@ -1716,6 +1746,8 @@ export class GameScene extends Phaser.Scene {
 
     // 强制补路：从 x=3000 一直铺到传送门位置（worldWidth 左侧），确保每关都有主路（地面/中层/顶层）
     this.createForcedMainPaths(3000, this.worldWidth - 40)
+    // 在底层强制道路上再掏出规律缺口，避免全程实心地面
+    this.carveGroundGaps()
     
     // 关卡创建完成后，清理所有不可见平台（删除空气墙）
     this.cleanupInvisiblePlatforms()
@@ -1739,12 +1771,16 @@ export class GameScene extends Phaser.Scene {
     const worldEnd = this.worldWidth
     const variant = (levelId - 1) % Math.max(1, this.platformTextureKeys.length)
 
-    // 连续地面主路（确保无缝）
-    const makeGroundStrip = (baseScale = 2.8, overlapRatio = 0.6, offset = 80) => {
+    // 连续地面主路（保留少量缺口，避免过度平铺）
+    const makeGroundStrip = (baseScale = 2.8, overlapRatio = 0.85, offset = 80) => {
       const segments = []
       const baseWidth = 100 * baseScale
-      const step = baseWidth * overlapRatio // 重叠，确保无缝
-      for (let x = offset; x < worldEnd - offset; x += step) {
+      const step = baseWidth * overlapRatio // 仍有小重叠，跳跃可跨
+      let idx = 0
+      for (let x = offset; x < worldEnd - offset; x += step, idx++) {
+        const allowGap = x > offset + baseWidth && x < worldEnd - baseWidth * 3
+        const shouldSkip = allowGap && idx % 7 === 5 // 周期性留空
+        if (shouldSkip) continue
         segments.push({ x, scale: baseScale })
       }
       // 确保终点覆盖
@@ -1863,11 +1899,20 @@ export class GameScene extends Phaser.Scene {
       const scale = layerScales[layer] || 1.6
       const segmentWidth = baseWidth * scale
       let nextLeft = Math.max(approachStart, layerLastRight[layer] + layerGap)
-
+      let segmentCounter = 0
+    
       while (nextLeft + segmentWidth / 2 < approachEnd) {
+        // 底层适当留空，制造可跳跃的缺口
+        const createGap = layer === 'ground' && segmentCounter % 4 === 3
+        if (createGap) {
+          nextLeft += segmentWidth * 1.4 // 留出较大缺口，可从上层通过
+          segmentCounter++
+          continue
+        }
         const centerX = nextLeft + segmentWidth / 2
         this.spawnPlatform(centerX, y, scale, 1, 0)
         nextLeft += segmentWidth + layerGap
+        segmentCounter++
       }
     })
   }
@@ -3966,6 +4011,10 @@ export class GameScene extends Phaser.Scene {
       if (reward.uniqueReward) {
         this.applyBossUniqueReward(reward.uniqueReward, enemy)
       }
+      const bossName = enemy.bossName || 'Boss'
+      const rewardName = this.getEnemyReward(enemy.type)?.uniqueReward?.name
+      const tip = rewardName ? `${bossName} 被击败！获得 ${rewardName}` : `${bossName} 被击败！`
+      this.showFloatingText(enemy.x, enemy.y - 80, tip, 0xffd700)
     }
     
     const reward = this.getEnemyReward(enemy.type)
@@ -4134,37 +4183,37 @@ export class GameScene extends Phaser.Scene {
     switch (type) {
       case ENEMY_TYPES.BOSS:
         return { gold: 35, exp: 45 }
-      case ENEMY_TYPES.BOSS_2: // 第2关Boss - 森林守护者
+      case ENEMY_TYPES.BOSS_2: // 第2关Boss - 腐化树灵·枯木
         return { 
-          gold: 80, 
-          exp: 120,
+          gold: 70, 
+          exp: 110,
           uniqueReward: {
-            type: 'forest_blessing',
-            name: '森林祝福',
-            description: '永久增加10%生命恢复速度',
-            effect: { healthRegenPercent: 0.1 }
+            type: 'witherbark_core',
+            name: '腐木心核',
+            description: '永久+8%生命回复，+15%减速抗性',
+            effect: { healthRegenPercent: 0.08, slowResist: 0.15 }
           }
         }
-      case ENEMY_TYPES.BOSS_4: // 第4关Boss - 冰霜领主
+      case ENEMY_TYPES.BOSS_4: // 第4关Boss - 寒霜巨像·永冻者
         return { 
           gold: 150, 
-          exp: 200,
+          exp: 220,
           uniqueReward: {
-            type: 'frost_essence',
-            name: '冰霜精华',
-            description: '永久增加15%防御力和5%伤害减免',
-            effect: { defensePercent: 0.15, damageReduction: 5 }
+            type: 'permafrost_crystal',
+            name: '永冻结晶',
+            description: '永久+12%防御，+50%冰冻抗性，+5%减伤',
+            effect: { defensePercent: 0.12, freezeResist: 0.5, damageReduction: 5 }
           }
         }
-      case ENEMY_TYPES.BOSS_6: // 第6关Boss - 机械暴君
+      case ENEMY_TYPES.BOSS_6: // 第6关Boss - 机械暴君·欧米茄
         return { 
-          gold: 250, 
-          exp: 350,
+          gold: 260, 
+          exp: 400,
           uniqueReward: {
-            type: 'mechanical_core',
-            name: '机械核心',
-            description: '永久增加20%攻击力和10%暴击率',
-            effect: { attackPercent: 0.2, critRate: 10 }
+            type: 'omega_capacitor',
+            name: '欧米茄电容',
+            description: '永久+18%攻速，+10%攻击，+12%暴击率',
+            effect: { attackSpeedPercent: 0.18, attackPercent: 0.1, critRate: 12 }
           }
         }
       case ENEMY_TYPES.ELITE:
@@ -4457,13 +4506,31 @@ export class GameScene extends Phaser.Scene {
       }
       return result
     }
+    const pickBucketSpread = (list, bucketCount, totalNeed, minPerBucket = 1) => {
+      const safeList = (list || []).filter(p => p && typeof p.x === 'number')
+      if (safeList.length === 0) return []
+      const buckets = Array.from({ length: bucketCount }, () => [])
+      const minX = Math.min(...safeList.map(p => p.x))
+      const maxX = Math.max(...safeList.map(p => p.x))
+      const width = Math.max(1, maxX - minX)
+      safeList.forEach(p => {
+        const idx = Math.min(bucketCount - 1, Math.floor(((p.x - minX) / width) * bucketCount))
+        buckets[idx].push(p)
+      })
+      const perBucket = Math.max(minPerBucket, Math.ceil(totalNeed / bucketCount))
+      const spread = []
+      buckets.forEach(bucket => {
+        spread.push(...pickEvenSpread(bucket, perBucket))
+      })
+      return spread.length ? spread : safeList
+    }
     const playerStrength = this.runeSystem ? this.runeSystem.getPlayerStrength() : 0
     // 减少敌人数量：基础乘数从1.8降低到1.2，并根据玩家强度微调
     const difficultyMultiplier = Math.min(playerStrength > 4 ? 1.5 : playerStrength < 2 ? 1.0 : 1.2, 1.8)
     
-    const levelIdForSpawn = this.levelId || this.levelConfig?.id || 1
-    // 关卡总量控制：整体下调（第1关≤50，逐关递增，每关+12，上限130）
-    const levelTotalCap = Math.min(50 + (levelIdForSpawn - 1) * 12, 130)
+    const levelIdForSpawn = Number(this.levelId || this.levelConfig?.id || 1)
+    // 关卡总量控制：整体下调（第1关≤45，逐关递增，每关+10，上限120）
+    const levelTotalCap = Math.min(45 + (levelIdForSpawn - 1) * 10, 120)
     let spawnedSoFar = 0
     const typeUnlockLevel = {
       [ENEMY_TYPES.ELITE]: 2,
@@ -4473,6 +4540,12 @@ export class GameScene extends Phaser.Scene {
       [ENEMY_TYPES.HUNTER]: 4,
       [ENEMY_TYPES.BOMBER]: 4,
       [ENEMY_TYPES.SHIELDER]: 5,
+      [ENEMY_TYPES.BLADE_DANCER]: 2,
+      [ENEMY_TYPES.GROUNDBREAKER]: 3,
+      [ENEMY_TYPES.VOLT_HUNTER]: 4,
+      [ENEMY_TYPES.SHARD_BOMBER]: 4,
+      [ENEMY_TYPES.BULWARK]: 5,
+      [ENEMY_TYPES.WRAITHBLADE]: 6,
       [ENEMY_TYPES.BOSS_2]: 2,
       [ENEMY_TYPES.BOSS_4]: 4,
       [ENEMY_TYPES.BOSS_6]: 6
@@ -4487,12 +4560,16 @@ export class GameScene extends Phaser.Scene {
       if (!baseComposition) continue
       // 逐关新增敌人种类：解锁后补充少量新怪，避免一开始全给
       const composition = { ...baseComposition }
+      if (levelIdForSpawn >= 2) composition[ENEMY_TYPES.BLADE_DANCER] = composition[ENEMY_TYPES.BLADE_DANCER] || 2
+      if (levelIdForSpawn >= 3) composition[ENEMY_TYPES.GROUNDBREAKER] = composition[ENEMY_TYPES.GROUNDBREAKER] || 2
       if (levelIdForSpawn >= 3 && !composition[ENEMY_TYPES.ARCHER]) composition[ENEMY_TYPES.ARCHER] = 2
       if (levelIdForSpawn >= 4 && !composition[ENEMY_TYPES.GHOST]) composition[ENEMY_TYPES.GHOST] = 2
+      if (levelIdForSpawn >= 4) composition[ENEMY_TYPES.VOLT_HUNTER] = composition[ENEMY_TYPES.VOLT_HUNTER] || 2
+      if (levelIdForSpawn >= 4) composition[ENEMY_TYPES.SHARD_BOMBER] = composition[ENEMY_TYPES.SHARD_BOMBER] || 2
       if (levelIdForSpawn >= 5 && !composition[ENEMY_TYPES.TANK]) composition[ENEMY_TYPES.TANK] = 1
-      if (levelIdForSpawn >= 4 && !composition[ENEMY_TYPES.HUNTER]) composition[ENEMY_TYPES.HUNTER] = 2
-      if (levelIdForSpawn >= 4 && !composition[ENEMY_TYPES.BOMBER]) composition[ENEMY_TYPES.BOMBER] = 2
-      if (levelIdForSpawn >= 5 && !composition[ENEMY_TYPES.SHIELDER]) composition[ENEMY_TYPES.SHIELDER] = 1
+      if (levelIdForSpawn >= 5) composition[ENEMY_TYPES.SHIELDER] = composition[ENEMY_TYPES.SHIELDER] || 1
+      if (levelIdForSpawn >= 5) composition[ENEMY_TYPES.BULWARK] = composition[ENEMY_TYPES.BULWARK] || 1
+      if (levelIdForSpawn >= 6) composition[ENEMY_TYPES.WRAITHBLADE] = composition[ENEMY_TYPES.WRAITHBLADE] || 2
       
       // 获取该区域内的可用位置
       const areaPositions = reachablePositions.filter(pos => 
@@ -4516,13 +4593,37 @@ export class GameScene extends Phaser.Scene {
         ...pickEvenSpread(layerBuckets.top, targetTop),
         ...pickEvenSpread(layerBuckets.ground, targetGround)
       ]
-      const shuffledAreaPositions = Phaser.Utils.Array.Shuffle(spreadPool)
+      let bucketSpread = pickBucketSpread(spreadPool, 5, Math.max(1, totalRequested), 1)
+      // 若当前区域找不到可用位置，使用该区域范围的兜底采样（均匀取点，寻找最近可站平台）
+      if (!bucketSpread.length) {
+        const fallbackCount = Math.max(3, Math.min(8, Math.ceil(totalRequested * 0.8)))
+        const step = (area.endX - area.startX) / Math.max(1, fallbackCount)
+        for (let i = 0; i < fallbackCount; i++) {
+          const sampleX = area.startX + step * i + step * 0.5
+          let supportPlatform = this.findPlatformCoveringX(sampleX, { minX: area.startX, maxX: area.endX })
+          if (!supportPlatform) {
+            supportPlatform = this.findNearestPlatformForEnemy(sampleX, groundY - 20)
+          }
+          const supportBounds = supportPlatform ? this.getPlatformBounds(supportPlatform) : null
+          if (supportBounds) {
+            const alignedX = Phaser.Math.Clamp(sampleX, supportBounds.left + 30, supportBounds.right - 30)
+            bucketSpread.push({
+              x: alignedX,
+              y: supportBounds.top - 20,
+              platformTop: supportBounds.top,
+              platformY: supportBounds.centerY,
+              platformRef: supportPlatform
+            })
+          }
+        }
+      }
+      const shuffledAreaPositions = Phaser.Utils.Array.Shuffle(bucketSpread)
       
       // 区域密度从前到后递增；关卡难度随关卡号递增
       const areaProgress = (areaId - 1) / Math.max(1, AREA_CONFIG.TOTAL_AREAS - 1) // 0..1
-      const tailBonus = Phaser.Math.Linear(1, 1.2, Math.max(0, areaProgress - 0.55) / 0.45) // 后半段微增
-      const areaDensity = Phaser.Math.Linear(0.5, 1.4, areaProgress) * tailBonus // 总体下调，后半段略多
-      const levelScale = Phaser.Math.Clamp(0.7 + (levelIdForSpawn - 1) * 0.14, 0.7, 1.6)
+      const tailBonus = Phaser.Math.Linear(1, 1.15, Math.max(0, areaProgress - 0.55) / 0.45) // 后半段微增
+      const areaDensity = Phaser.Math.Linear(0.45, 1.3, areaProgress) * tailBonus // 总体更低，后半略多
+      const levelScale = Phaser.Math.Clamp(0.6 + (levelIdForSpawn - 1) * 0.12, 0.6, 1.4) // 前三关更弱
 
       // 生成敌人
       let positionIndex = 0
@@ -4531,13 +4632,32 @@ export class GameScene extends Phaser.Scene {
       const remainingSlots = Math.max(0, levelTotalCap - spawnedSoFar)
       const areaSoftCap = Math.max(2, Math.ceil(remainingSlots / remainingAreas))
       let areaSpawned = 0
+      // 强制至少刷出解锁的新类型（每区域1个），避免被抽样稀释
+      const forceTypes = []
+      if (levelIdForSpawn >= 2) forceTypes.push(ENEMY_TYPES.BLADE_DANCER)
+      if (levelIdForSpawn >= 3) forceTypes.push(ENEMY_TYPES.GROUNDBREAKER)
+      if (levelIdForSpawn >= 4) forceTypes.push(ENEMY_TYPES.VOLT_HUNTER, ENEMY_TYPES.SHARD_BOMBER)
+      if (levelIdForSpawn >= 5) forceTypes.push(ENEMY_TYPES.SHIELDER, ENEMY_TYPES.BULWARK)
+      if (levelIdForSpawn >= 6) forceTypes.push(ENEMY_TYPES.WRAITHBLADE)
+      forceTypes.forEach(type => {
+        const unlockLevel = typeUnlockLevel[type] || 1
+        if (levelIdForSpawn < unlockLevel) return
+        if (spawnedSoFar >= levelTotalCap || areaSpawned >= areaSoftCap) return
+        const pos = shuffledAreaPositions[positionIndex]
+        if (!pos) return
+        positionIndex++
+        selectedPositions.push({ ...pos, type })
+        spawnedSoFar++
+        areaSpawned++
+      })
       Object.entries(composition).forEach(([enemyType, count]) => {
         // 关卡未解锁则跳过该敌人
         const unlockLevel = typeUnlockLevel[enemyType] || 1
         if (levelIdForSpawn < unlockLevel) return
+        const earlyNerf = levelIdForSpawn <= 3 ? Phaser.Math.Linear(0.65, 1, (levelIdForSpawn - 1) / 2) : 1
         const adjustedCount = Math.max(
           1,
-          Math.floor(count * difficultyMultiplier * areaDensity * levelScale)
+          Math.floor(count * difficultyMultiplier * areaDensity * levelScale * earlyNerf)
         )
         areaTotalEnemies += adjustedCount
         
@@ -4610,11 +4730,140 @@ export class GameScene extends Phaser.Scene {
       if (spawnedSoFar >= levelTotalCap) break
     }
 
+    // 重新分布敌人：沿X轴从100到传送门前均匀分桶，保持数量一致
+    const portalX = this.portal?.x || (this.worldWidth - 200)
+    // 为Boss预留落点：如果Boss区缺少平台，则强制补一块地面，保证一定可站
+    const bossX = Math.min(9000, portalX - 220)
+    const ensureBossLanding = () => {
+      let support = this.findPlatformCoveringX(bossX, { minX: bossX - 200, maxX: bossX + 200 })
+      if (!support) {
+        support = this.spawnForcedPlatform(bossX, this.groundY, 2.8)
+      }
+      return support
+    }
+    const bossSupportPlatform = ensureBossLanding()
+    const minX = 100
+    const maxX = Math.max(minX + 200, portalX - 240)
+    const totalEnemiesGlobal = selectedPositions.length
+    const bucketCount = Math.max(1, Math.min(10, Math.floor((maxX - minX) / 800) || 1))
+    const basePerBucket = Math.floor(totalEnemiesGlobal / bucketCount)
+    const remainder = totalEnemiesGlobal % bucketCount
+    const buckets = Array.from({ length: bucketCount }, (_, i) => {
+      const start = minX + ((maxX - minX) * i) / bucketCount
+      const end = minX + ((maxX - minX) * (i + 1)) / bucketCount
+      return {
+        start,
+        end,
+        positions: reachablePositions.filter(p => p.x >= start && p.x < end)
+      }
+    })
+    
+    const orderedTypes = selectedPositions.map(p => p.type)
+    const redistributed = []
+    let typeIndex = 0
+    buckets.forEach((bucket, idx) => {
+      const target = basePerBucket + (idx < remainder ? 1 : 0)
+      const chosen = pickEvenSpread(bucket.positions, target)
+      chosen.forEach(pos => {
+        const type = orderedTypes[typeIndex] || ENEMY_TYPES.NORMAL
+        typeIndex++
+        redistributed.push({ ...pos, type })
+      })
+    })
+    
+    // 如果仍有未分配的类型，使用全局兜底
+    while (typeIndex < orderedTypes.length) {
+      const type = orderedTypes[typeIndex]
+      typeIndex++
+      const pos = reachablePositions[typeIndex % reachablePositions.length] || selectedPositions[typeIndex - 1]
+      if (pos) {
+        redistributed.push({ ...pos, type })
+      }
+    }
+    
+    // 固定Boss位置：放在传送门前一段（约9000或portalX-220），如不存在Boss则强制添加当前关卡Boss
+    const bossTypes = [ENEMY_TYPES.BOSS_2, ENEMY_TYPES.BOSS_4, ENEMY_TYPES.BOSS_6]
+    const hasBoss = redistributed.some(p => bossTypes.includes(p.type))
+    if (!hasBoss) {
+      let forcedBoss = null
+      if (levelIdForSpawn === 2) forcedBoss = ENEMY_TYPES.BOSS_2
+      if (levelIdForSpawn === 4) forcedBoss = ENEMY_TYPES.BOSS_4
+      if (levelIdForSpawn === 6) forcedBoss = ENEMY_TYPES.BOSS_6
+      if (forcedBoss) {
+        const support = bossSupportPlatform ||
+          this.findPlatformCoveringX(bossX, { minX: bossX - 200, maxX: bossX + 200 }) ||
+          this.findNearestPlatformForEnemy(bossX, this.groundY - 20)
+        const bounds = support ? this.getPlatformBounds(support) : null
+        const bossPos = bounds ? {
+          x: Phaser.Math.Clamp(bossX, bounds.left + 30, bounds.right - 30),
+          y: bounds.top - 20,
+          platformTop: bounds.top,
+          platformY: bounds.centerY,
+          platformRef: support,
+          type: forcedBoss
+        } : { x: bossX, y: this.groundY - 20, type: forcedBoss }
+        console.log(`[Spawner] 强制添加Boss ${forcedBoss} @ ${Math.round(bossPos.x)},${Math.round(bossPos.y)}`)
+        redistributed.push(bossPos)
+      }
+    }
+    redistributed.forEach((pos, i) => {
+      if (bossTypes.includes(pos.type)) {
+        const platform = bossSupportPlatform ||
+          this.findPlatformCoveringX(bossX, { minX: bossX - 200, maxX: bossX + 200 }) ||
+          this.findNearestPlatformForEnemy(bossX, this.groundY - 20)
+        const bounds = platform ? this.getPlatformBounds(platform) : null
+        if (bounds) {
+          redistributed[i] = {
+            ...pos,
+            x: Phaser.Math.Clamp(bossX, bounds.left + 30, bounds.right - 30),
+            y: bounds.top - 20,
+            platformTop: bounds.top,
+            platformY: bounds.centerY,
+            platformRef: platform
+          }
+        } else {
+          redistributed[i] = { ...pos, x: bossX, y: this.groundY - 20 }
+        }
+        console.log(`[Spawner] 定位Boss ${pos.type} @ ${Math.round(redistributed[i].x)},${Math.round(redistributed[i].y)}`)
+      }
+    })
+    
     // 保存生成数据，便于后续按照存档点重生
-    this.enemySpawnData = selectedPositions.map((pos, index) => ({
+    this.enemySpawnData = redistributed.map((pos, index) => ({
       ...pos,
       spawnId: index
     }))
+    
+    // 再次兜底：确保对应关卡必有Boss
+    const ensureBoss = [2, 4, 6].includes(levelIdForSpawn)
+    const ensureBossTypes = [ENEMY_TYPES.BOSS_2, ENEMY_TYPES.BOSS_4, ENEMY_TYPES.BOSS_6]
+    const hasBossSpawn = this.enemySpawnData.some(p => ensureBossTypes.includes(p.type))
+    if (ensureBoss && !hasBossSpawn) {
+      let forcedBoss = levelIdForSpawn === 2 ? ENEMY_TYPES.BOSS_2
+        : levelIdForSpawn === 4 ? ENEMY_TYPES.BOSS_4
+        : ENEMY_TYPES.BOSS_6
+      const bossX = Math.min(9000, portalX - 220)
+      const support = bossSupportPlatform ||
+        this.findPlatformCoveringX(bossX, { minX: bossX - 200, maxX: bossX + 200 }) ||
+        this.findNearestPlatformForEnemy(bossX, this.groundY - 20)
+      const bounds = support ? this.getPlatformBounds(support) : null
+      const bossPos = bounds ? {
+        x: Phaser.Math.Clamp(bossX, bounds.left + 30, bounds.right - 30),
+        y: bounds.top - 20,
+        platformTop: bounds.top,
+        platformY: bounds.centerY,
+        platformRef: support,
+        type: forcedBoss,
+        spawnId: this.enemySpawnData.length
+      } : {
+        x: bossX,
+        y: this.groundY - 20,
+        type: forcedBoss,
+        spawnId: this.enemySpawnData.length
+      }
+      console.log(`[Spawner] 兜底添加Boss ${forcedBoss} @ ${Math.round(bossPos.x)},${Math.round(bossPos.y)}`)
+      this.enemySpawnData.push(bossPos)
+    }
     
     // 创建敌人（确保在创建敌人后再应用道具效果，防止开局伤害）
     this.enemySpawnData.forEach(pos => {
@@ -4625,12 +4874,13 @@ export class GameScene extends Phaser.Scene {
         if (enemy.isBoss) {
           enemy.setVisible(true)
           enemy.setActive(true)
+          // Boss建模更大
           if (enemy.type === ENEMY_TYPES.BOSS_2) {
-            enemy.setScale(1.8)
-          } else if (enemy.type === ENEMY_TYPES.BOSS_4) {
             enemy.setScale(2.0)
-          } else if (enemy.type === ENEMY_TYPES.BOSS_6) {
+          } else if (enemy.type === ENEMY_TYPES.BOSS_4) {
             enemy.setScale(2.2)
+          } else if (enemy.type === ENEMY_TYPES.BOSS_6) {
+            enemy.setScale(2.35)
           }
           console.log(`Boss已生成: ${enemy.bossName || enemy.type} at (${Math.round(enemy.x)}, ${Math.round(enemy.y)})`)
           this.showBossHealthBar(enemy)
@@ -5422,8 +5672,29 @@ export class GameScene extends Phaser.Scene {
         const attackBonus = Math.floor((this.playerData.attack || 10) * reward.effect.attackPercent)
         this.playerData.attack = (this.playerData.attack || 10) + attackBonus
       }
+      if (reward.effect.attackSpeedPercent) {
+        if (!this.playerData.bossRewardEffects) {
+          this.playerData.bossRewardEffects = {}
+        }
+        this.playerData.bossRewardEffects.attackSpeedPercent = 
+          (this.playerData.bossRewardEffects.attackSpeedPercent || 0) + reward.effect.attackSpeedPercent
+      }
       if (reward.effect.critRate) {
         this.playerData.critRate = (this.playerData.critRate || 5) + reward.effect.critRate
+      }
+      if (reward.effect.slowResist) {
+        if (!this.playerData.bossRewardEffects) {
+          this.playerData.bossRewardEffects = {}
+        }
+        this.playerData.bossRewardEffects.slowResist = 
+          (this.playerData.bossRewardEffects.slowResist || 0) + reward.effect.slowResist
+      }
+      if (reward.effect.freezeResist) {
+        if (!this.playerData.bossRewardEffects) {
+          this.playerData.bossRewardEffects = {}
+        }
+        this.playerData.bossRewardEffects.freezeResist = 
+          (this.playerData.bossRewardEffects.freezeResist || 0) + reward.effect.freezeResist
       }
     }
     
@@ -6554,8 +6825,16 @@ export class GameScene extends Phaser.Scene {
 
     // Ground: 保持连续，确保主线路径可达
     const groundStep = 120
-    for (let x = safeStart; x <= safeEnd; x += groundStep) {
+    for (let x = safeStart, i = 0; x <= safeEnd; i++) {
+      const allowGap = x > safeStart + 360 && x < safeEnd - 320
+      const makeGap = allowGap && i % 7 === 5
+      if (makeGap) {
+        // 形成可跳跃缺口，宽度保持在安全跳跃范围内
+        x += groundStep * 2.3
+        continue
+      }
       this.spawnForcedPlatform(x, groundY, 2.8)
+      x += groundStep
     }
 
     // Mid: 交替留空，强制玩家跳跃
@@ -6577,6 +6856,49 @@ export class GameScene extends Phaser.Scene {
         this.spawnForcedPlatform(x + jitter, topY, 1.6)
       }
     }
+  }
+
+  // 在地面层打出安全可跳的缺口，避免全程实心
+  carveGroundGaps() {
+    if (!this.platforms) return
+    const groundY = this.groundY
+    const platforms = this.platforms.getChildren ? this.platforms.getChildren() : []
+    const groundPlatforms = platforms
+      .filter(p => p && p.visible && p.alpha >= 0.1 && Math.abs(p.y - groundY) < 8 && !p._forcedKeep)
+      .sort((a, b) => a.x - b.x)
+
+    if (!groundPlatforms.length) return
+
+    const startX = 400
+    const endX = Math.max(startX, (this.portal?.x || this.worldWidth - 200) - 260)
+    const gapEvery = 6
+    const gapSize = 180 // 控制在安全跳跃距离内
+
+    let counter = 0
+    groundPlatforms.forEach(p => {
+      if (!p || !p.active) return
+      if (p.x < startX || p.x > endX) return
+      if (p._forcedGround) return // 主路兜底保持
+      const makeGap = counter % gapEvery === gapEvery - 1
+      if (makeGap) {
+        const halfW = (p.displayWidth || 100) / 2
+        const gapStart = p.x - halfW
+        const gapEnd = gapStart + gapSize
+        // 删除该缺口范围内的地面平台片段
+        platforms.forEach(other => {
+          if (!other || !other.active) return
+          if (Math.abs(other.y - groundY) >= 8) return
+          const oHalf = (other.displayWidth || 100) / 2
+          const left = other.x - oHalf
+          const right = other.x + oHalf
+          const overlap = !(right < gapStart || left > gapEnd)
+          if (overlap && !other._forcedGround) {
+            other.destroy()
+          }
+        })
+      }
+      counter++
+    })
   }
 
   // 已移除updateMaxPlayerX - 不再限制玩家移动
