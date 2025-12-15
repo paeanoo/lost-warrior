@@ -714,110 +714,110 @@ export const ENEMY_COMPOSITIONS = {
   }
 }
 
-// 商店商品配置
+// 商店商品配置（保留道具，去掉“下一局”描述）
 export const SHOP_ITEMS = {
   revivalTalisman: {
     id: 'revivalTalisman',
     name: '复活护符',
-    description: '下一局死亡后自动复活一次，恢复50%生命值',
+    description: '死亡后自动复活一次，恢复50%生命值',
     cost: 300,
     effect: { revival: true }
   },
   shieldGenerator: {
     id: 'shieldGenerator',
     name: '护盾发生器',
-    description: '下一局进入关卡时获得可吸收50点伤害的护盾',
+    description: '进入关卡时获得可吸收50点伤害的护盾',
     cost: 180,
     effect: { shield: 50 }
   },
   expAmplifier: {
     id: 'expAmplifier',
     name: '经验增幅器',
-    description: '下一局获得的经验值+30%',
+    description: '获得的经验值+30%',
     cost: 150,
     effect: { expBonus: 0.30 }
   },
   piercingShot: {
     id: 'piercingShot',
     name: '穿透弹',
-    description: '下一局远程武器攻击可以穿透敌人，对一条直线上的所有敌人造成伤害（仅对远程武器生效）',
+    description: '远程武器攻击可以穿透敌人，对一条直线上的所有敌人造成伤害（仅远程武器生效）',
     cost: 200,
     effect: { piercing: true }
   },
   multiStrike: {
     id: 'multiStrike',
     name: '多重攻击',
-    description: '下一局每次攻击有30%概率触发额外一次攻击',
+    description: '每次攻击有30%概率触发额外一次攻击',
     cost: 220,
     effect: { multiStrike: 0.30 }
   },
   freezeBullet: {
     id: 'freezeBullet',
     name: '冰冻弹',
-    description: '下一局攻击有20%概率冰冻敌人2秒',
+    description: '攻击有20%概率冰冻敌人2秒',
     cost: 170,
     effect: { freeze: { chance: 0.20, duration: 2000 } }
   },
   slowField: {
     id: 'slowField',
     name: '减速力场',
-    description: '下一局所有敌人移动速度-30%',
+    description: '所有敌人移动速度-30%',
     cost: 160,
     effect: { enemySlow: 0.30 }
   },
   damageReflect: {
     id: 'damageReflect',
     name: '伤害反弹',
-    description: '下一局受到伤害时，反弹20%伤害给攻击者',
+    description: '受到伤害时，反弹20%伤害给攻击者',
     cost: 190,
     effect: { reflectDamage: 0.20 }
   },
   explosionOnKill: {
     id: 'explosionOnKill',
     name: '范围爆炸',
-    description: '下一局击败敌人时有30%概率产生范围爆炸，对周围敌人造成伤害',
+    description: '击败敌人时有30%概率产生范围爆炸，对周围敌人造成伤害',
     cost: 210,
     effect: { explosionOnKill: { chance: 0.30, radius: 100, damage: 0.5 } }
   },
   lifeStealBoost: {
     id: 'lifeStealBoost',
     name: '生命窃取增强',
-    description: '下一局生命偷取效果翻倍',
+    description: '生命偷取效果翻倍',
     cost: 140,
     effect: { lifeStealMultiplier: 2.0 }
   },
   luckCharm: {
     id: 'luckCharm',
     name: '幸运符',
-    description: '下一局金币和经验掉落+25%',
+    description: '金币和经验掉落+25%',
     cost: 130,
     effect: { goldBonus: 0.25, expBonus: 0.25 }
   },
   invincibilityPotion: {
     id: 'invincibilityPotion',
     name: '无敌药水',
-    description: '下一局进入关卡后前10秒无敌',
+    description: '进入关卡后前10秒无敌',
     cost: 160,
     effect: { invincibility: 10000 }
   },
   critChain: {
     id: 'critChain',
     name: '暴击连锁',
-    description: '下一局暴击时有50%概率触发连锁暴击，对附近敌人造成伤害',
+    description: '暴击时有50%概率触发连锁暴击，对附近敌人造成伤害',
     cost: 200,
     effect: { critChain: { chance: 0.50, radius: 120, damage: 0.6 } }
   },
   doubleDamage: {
     id: 'doubleDamage',
     name: '双倍伤害',
-    description: '下一局前5次攻击造成双倍伤害',
+    description: '前5次攻击造成双倍伤害',
     cost: 170,
     effect: { doubleDamage: 5 }
   },
   rangeBoost: {
     id: 'rangeBoost',
     name: '范围攻击',
-    description: '下一局攻击范围扩大50%',
+    description: '攻击范围扩大50%',
     cost: 180,
     effect: { rangeMultiplier: 1.5 }
   }

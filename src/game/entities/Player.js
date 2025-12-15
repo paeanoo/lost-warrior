@@ -673,8 +673,8 @@ export class Player extends Phaser.Physics.Arcade.Sprite {
     this.health = Math.max(0, this.health)
     this.refreshHealthBar()
     
-    // 设置伤害冷却时间（1秒）
-    this.damageCooldown = 1000
+    // 设置伤害冷却时间（缩短到0.12秒，贴身几乎持续掉血）
+    this.damageCooldown = 120
     
     // 受伤闪烁效果和粒子
     this.setTint(0xff0000)

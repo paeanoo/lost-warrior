@@ -573,8 +573,12 @@ export class Enemy extends Phaser.Physics.Arcade.Sprite {
         this.canStealth = true
         this.stealthCooldown = 6000
         this.stealthDuration = 3000
+        this.stealthRevealInterval = 1200 // 更频繁显形：1.2s一次
+        this.stealthRevealDuration = 700  // 显形时间更长：0.7s
+        this.stealthHiddenAlpha = 0.35    // 隐身时也保持清晰轮廓
         this.isStealthed = false
         this.stealthTimer = 0
+        this.stealthRevealTimer = 0
         this.lastStealthTime = 0
         // 突袭攻击
         this.canAmbush = true
@@ -730,6 +734,12 @@ export class Enemy extends Phaser.Physics.Arcade.Sprite {
     const size =
       this.type === ENEMY_TYPES.BOSS
         ? 48
+        : this.type === ENEMY_TYPES.BOSS_2
+        ? 56
+        : this.type === ENEMY_TYPES.BOSS_4
+        ? 60
+        : this.type === ENEMY_TYPES.BOSS_6
+        ? 64
         : (this.type === ENEMY_TYPES.TANK ||
            this.type === ENEMY_TYPES.GUARDIAN ||
            this.type === ENEMY_TYPES.SHADOW ||
@@ -915,388 +925,328 @@ export class Enemy extends Phaser.Physics.Arcade.Sprite {
   }
   
   createBossEnemy(graphics, pixelSize, size) {
-    // BOSS敌人 - 大型怪物，有复杂设计
-    const bodyColor = 0xff0000
-    const bodyDark = 0xcc0000
-    const bodyLight = 0xff4444
-    const armorColor = 0x444444
-    const armorDark = 0x333333
-    const armorLight = 0x666666
-    const eyeColor = 0xffff00
-    const eyeGlow = 0xffffff
-    const eyePupil = 0x000000
-    const spikeColor = 0x222222
-    const spikeDark = 0x111111
-    const energyColor = 0xff00ff
-    const energyCore = 0x800080
+    // 恶魔化的基础Boss：增加头骨、利爪、脊刺，让轮廓看起来像怪物而不是方块
+    const flesh = 0x8c1b1b
+    const fleshDark = 0x5a0f0f
+    const fleshLight = 0xc22626
+    const bone = 0xe8d7b7
+    const boneShadow = 0xc9b48a
+    const horn = 0x2d0f0f
+    const hornLight = 0x4b1a1a
+    const eye = 0xffff77
+    const eyeGlow = 0xfff3c2
+    const mouth = 0x330000
+    const teeth = 0xffffff
+    const spine = 0x411010
+    const core = 0xff00a2
+    const coreGlow = 0xff6bd1
     
-    // 主体
-    this.drawPixelRect(graphics, 8, 12, 16, 20, bodyColor, pixelSize)
-    this.drawPixelRect(graphics, 4, 16, 24, 12, bodyColor, pixelSize)
+    // 肩背圆形轮廓
+    this.drawPixelCircle(graphics, size / 2 - 8, size / 2 - 4, 10, flesh, pixelSize)
+    this.drawPixelCircle(graphics, size / 2 + 8, size / 2 - 4, 10, flesh, pixelSize)
+    this.drawPixelCircle(graphics, size / 2, size / 2 + 6, 14, fleshDark, pixelSize)
+    this.drawPixelCircle(graphics, size / 2, size / 2 + 4, 12, flesh, pixelSize)
+    this.drawPixelCircle(graphics, size / 2, size / 2, 8, fleshLight, pixelSize)
     
-    // 身体纹理和肌肉结构
-    this.drawPixelRect(graphics, 10, 14, 12, 16, bodyDark, pixelSize)
-    this.drawPixelRect(graphics, 12, 18, 8, 12, bodyColor, pixelSize)
-    
-    // 高光和阴影
-    this.drawPixelRect(graphics, 10, 16, 4, 4, bodyLight, pixelSize)
-    this.drawPixelRect(graphics, 18, 16, 4, 4, bodyLight, pixelSize)
-    this.drawPixelRect(graphics, 12, 24, 8, 4, bodyDark, pixelSize)
-    this.drawPixelRect(graphics, 14, 20, 4, 4, bodyLight, pixelSize)
-    
-    // 复杂的盔甲设计
-    // 肩部盔甲
-    this.drawPixelRect(graphics, 4, 14, 6, 6, armorColor, pixelSize)
-    this.drawPixelRect(graphics, 22, 14, 6, 6, armorColor, pixelSize)
-    this.drawPixelRect(graphics, 5, 15, 4, 4, armorLight, pixelSize)
-    this.drawPixelRect(graphics, 23, 15, 4, 4, armorLight, pixelSize)
-    
-    // 胸甲
-    this.drawPixelRect(graphics, 8, 12, 16, 8, armorColor, pixelSize)
-    this.drawPixelRect(graphics, 10, 14, 12, 4, armorLight, pixelSize)
-    
-    // 腹部盔甲
-    this.drawPixelRect(graphics, 10, 22, 12, 8, armorColor, pixelSize)
-    this.drawPixelRect(graphics, 12, 24, 8, 4, armorLight, pixelSize)
-    
-    // 背部装甲板
-    this.drawPixelRect(graphics, 8, 28, 16, 6, armorDark, pixelSize)
-    
-    // 能量核心
-    this.drawPixelRect(graphics, 14, 20, 4, 4, energyCore, pixelSize)
-    this.drawPixelRect(graphics, 15, 21, 2, 2, energyColor, pixelSize)
-    
-    // 尖刺和装饰
-    // 头部尖刺
-    for (let i = 0; i < 5; i++) {
-      this.drawPixelRect(graphics, 6 + i * 4, 6, 2, 4, spikeColor, pixelSize)
-      this.drawPixelRect(graphics, 7 + i * 4, 6, 1, 2, spikeDark, pixelSize)
+    // 骨质胸腔和肋骨
+    this.drawPixelRect(graphics, 10, 18, 12, 8, bone, pixelSize)
+    this.drawPixelRect(graphics, 12, 20, 8, 4, boneShadow, pixelSize)
+    this.drawPixelRect(graphics, 14, 22, 4, 2, fleshDark, pixelSize)
+    for (let i = 0; i < 3; i++) {
+      this.drawPixelRect(graphics, 9, 18 + i * 3, 2, 1, boneShadow, pixelSize)
+      this.drawPixelRect(graphics, 25, 18 + i * 3, 2, 1, boneShadow, pixelSize)
     }
     
-    // 肩部尖刺
-    this.drawPixelRect(graphics, 4, 12, 2, 4, spikeColor, pixelSize)
-    this.drawPixelRect(graphics, 26, 12, 2, 4, spikeColor, pixelSize)
+    // 胸口能量核心
+    this.drawPixelRect(graphics, 14, 24, 4, 4, core, pixelSize)
+    this.drawPixelRect(graphics, 15, 25, 2, 2, coreGlow, pixelSize)
     
-    // 发光的眼睛
-    // 眼白和发光效果
-    this.drawPixelRect(graphics, 10, 18, 4, 4, eyeGlow, pixelSize)
-    this.drawPixelRect(graphics, 18, 18, 4, 4, eyeGlow, pixelSize)
-    // 主眼颜色
-    this.drawPixelRect(graphics, 11, 19, 3, 3, eyeColor, pixelSize)
-    this.drawPixelRect(graphics, 19, 19, 3, 3, eyeColor, pixelSize)
-    // 瞳孔
-    this.drawPixelRect(graphics, 12, 20, 2, 2, eyePupil, pixelSize)
-    this.drawPixelRect(graphics, 20, 20, 2, 2, eyePupil, pixelSize)
+    // 头骨与尖角
+    this.drawPixelCircle(graphics, size / 2, 10, 6, bone, pixelSize)
+    this.drawPixelCircle(graphics, size / 2, 10, 4, boneShadow, pixelSize)
+    this.drawPixelRect(graphics, 10, 4, 4, 6, horn, pixelSize)
+    this.drawPixelRect(graphics, 20, 4, 4, 6, horn, pixelSize)
+    this.drawPixelRect(graphics, 11, 4, 2, 2, hornLight, pixelSize)
+    this.drawPixelRect(graphics, 21, 4, 2, 2, hornLight, pixelSize)
     
-    // 更详细的手臂
-    // 左手臂
-    this.drawPixelRect(graphics, 0, 20, 6, 10, bodyColor, pixelSize)
-    this.drawPixelRect(graphics, 1, 21, 4, 8, bodyDark, pixelSize)
-    this.drawPixelRect(graphics, 0, 24, 2, 4, armorColor, pixelSize)
-    this.drawPixelRect(graphics, 0, 26, 2, 2, armorLight, pixelSize)
-    // 右手臂
-    this.drawPixelRect(graphics, 26, 20, 6, 10, bodyColor, pixelSize)
-    this.drawPixelRect(graphics, 27, 21, 4, 8, bodyDark, pixelSize)
-    this.drawPixelRect(graphics, 30, 24, 2, 4, armorColor, pixelSize)
-    this.drawPixelRect(graphics, 30, 26, 2, 2, armorLight, pixelSize)
+    // 眼睛与凶狠嘴巴
+    this.drawPixelRect(graphics, 13, 10, 3, 3, eyeGlow, pixelSize)
+    this.drawPixelRect(graphics, 18, 10, 3, 3, eyeGlow, pixelSize)
+    this.drawPixelRect(graphics, 14, 11, 2, 2, eye, pixelSize)
+    this.drawPixelRect(graphics, 19, 11, 2, 2, eye, pixelSize)
+    this.drawPixelRect(graphics, 15, 12, 1, 1, 0x000000, pixelSize)
+    this.drawPixelRect(graphics, 20, 12, 1, 1, 0x000000, pixelSize)
+    this.drawPixelRect(graphics, 13, 14, 7, 3, mouth, pixelSize)
+    for (let i = 0; i < 3; i++) {
+      this.drawPixelRect(graphics, 13 + i * 2, 14, 1, 2, teeth, pixelSize)
+      this.drawPixelRect(graphics, 14 + i * 2, 15, 1, 2, teeth, pixelSize)
+    }
     
-    // 更详细的腿部
-    // 左腿
-    this.drawPixelRect(graphics, 10, 32, 4, 8, bodyColor, pixelSize)
-    this.drawPixelRect(graphics, 11, 33, 2, 6, bodyDark, pixelSize)
-    this.drawPixelRect(graphics, 10, 36, 4, 4, armorColor, pixelSize)
-    this.drawPixelRect(graphics, 11, 37, 2, 2, armorLight, pixelSize)
-    // 右腿
-    this.drawPixelRect(graphics, 18, 32, 4, 8, bodyColor, pixelSize)
-    this.drawPixelRect(graphics, 19, 33, 2, 6, bodyDark, pixelSize)
-    this.drawPixelRect(graphics, 18, 36, 4, 4, armorColor, pixelSize)
-    this.drawPixelRect(graphics, 19, 37, 2, 2, armorLight, pixelSize)
+    // 手臂与利爪
+    this.drawPixelRect(graphics, 0, 20, 6, 12, fleshDark, pixelSize)
+    this.drawPixelRect(graphics, 28, 20, 6, 12, fleshDark, pixelSize)
+    this.drawPixelRect(graphics, 1, 22, 4, 10, flesh, pixelSize)
+    this.drawPixelRect(graphics, 29, 22, 4, 10, flesh, pixelSize)
+    this.drawPixelRect(graphics, 0, 30, 3, 4, bone, pixelSize)
+    this.drawPixelRect(graphics, 31, 30, 3, 4, bone, pixelSize)
     
-    // 脚部
-    this.drawPixelRect(graphics, 9, 40, 6, 2, armorDark, pixelSize)
-    this.drawPixelRect(graphics, 17, 40, 6, 2, armorDark, pixelSize)
+    // 腿部和蹄爪
+    this.drawPixelRect(graphics, 10, 32, 4, 10, fleshDark, pixelSize)
+    this.drawPixelRect(graphics, 20, 32, 4, 10, fleshDark, pixelSize)
+    this.drawPixelRect(graphics, 9, 40, 6, 4, horn, pixelSize)
+    this.drawPixelRect(graphics, 19, 40, 6, 4, horn, pixelSize)
+    this.drawPixelRect(graphics, 10, 42, 4, 2, hornLight, pixelSize)
+    this.drawPixelRect(graphics, 20, 42, 4, 2, hornLight, pixelSize)
+    
+    // 背部脊刺
+    for (let i = 0; i < 5; i++) {
+      const y = 18 + i * 4
+      this.drawPixelRect(graphics, 14, y, 2, 2, spine, pixelSize)
+      this.drawPixelRect(graphics, 16, y + 1, 2, 2, spine, pixelSize)
+    }
   }
   
   // 第2关Boss - 森林守护者
   createBoss2Enemy(graphics, pixelSize, size) {
-    const bodyColor = 0x228b22 // 深绿色
-    const bodyDark = 0x006400
-    const bodyLight = 0x32cd32
-    const leafColor = 0x90ee90
-    const leafDark = 0x228b22
-    const leafLight = 0x98fb98
-    const barkColor = 0x8b4513
-    const barkDark = 0x654321
-    const barkLight = 0xa0522d
-    const eyeColor = 0xffff00
+    // “腐蚀树魔”全新造型：单体树干、悬垂树冠与环绕藤蔓
+    const bark = 0x4d2f1a
+    const barkDark = 0x2f1a0f
+    const barkLight = 0x724425
+    const barkShadow = 0x1f130b
+    const vine = 0x2f6b2f
+    const vineLight = 0x49a049
+    const leaf = 0x1b6b2f
+    const leafLight = 0x4fbf6a
+    const leafShadow = 0x104021
+    const core = 0x9d4cde
+    const coreGlow = 0xe2b3ff
+    const eye = 0xe8f4b0
     const eyeGlow = 0xffffff
-    const flowerColor = 0xff00ff
-    const flowerCenter = 0xffff00
-    const vineColor = 0x008000
-    const mossColor = 0x808000
     
-    // 主体（树形结构）
-    // 树干核心
-    this.drawPixelRect(graphics, 10, 20, 12, 16, barkColor, pixelSize)
-    this.drawPixelRect(graphics, 12, 22, 8, 12, barkDark, pixelSize)
+    // 主体树干（单体柱状，进一步填充缝隙）
+    this.drawPixelRect(graphics, 11, 24, 14, 23, bark, pixelSize)
+    this.drawPixelRect(graphics, 10, 26, 16, 19, barkDark, pixelSize)
+    this.drawPixelRect(graphics, 12, 30, 12, 11, barkLight, pixelSize)
+    this.drawPixelRect(graphics, 10, 46, 16, 2, barkShadow, pixelSize)
     
-    // 树瘤和纹理
-    this.drawPixelRect(graphics, 11, 24, 2, 2, barkLight, pixelSize)
-    this.drawPixelRect(graphics, 18, 26, 2, 2, barkLight, pixelSize)
-    this.drawPixelRect(graphics, 14, 28, 2, 2, barkDark, pixelSize)
+    // 悬垂树冠（更低垂并与树干贴合）
+    this.drawPixelRect(graphics, 6, 9, 20, 9, leaf, pixelSize)
+    this.drawPixelRect(graphics, 8, 7, 16, 7, leafShadow, pixelSize)
+    this.drawPixelRect(graphics, 10, 6, 10, 3, leafLight, pixelSize)
+    this.drawPixelRect(graphics, 6, 14, 4, 6, leafShadow, pixelSize)
+    this.drawPixelRect(graphics, 22, 13, 3, 6, leafShadow, pixelSize)
+    this.drawPixelRect(graphics, 12, 10, 4, 2, leafLight, pixelSize)
     
-    // 树枝和树冠
-    this.drawPixelRect(graphics, 8, 16, 16, 12, bodyColor, pixelSize)
-    this.drawPixelRect(graphics, 6, 12, 20, 12, bodyColor, pixelSize)
+    // 环绕藤蔓（连接树冠到树干，贴合主体）
+    this.drawPixelRect(graphics, 8, 18, 3, 8, vine, pixelSize)
+    this.drawPixelRect(graphics, 21, 17, 3, 8, vine, pixelSize)
+    this.drawPixelRect(graphics, 9, 21, 2, 5, vineLight, pixelSize)
+    this.drawPixelRect(graphics, 20, 20, 2, 5, vineLight, pixelSize)
     
-    // 茂盛的叶子和树冠结构
-    // 顶部大叶子
-    this.drawPixelRect(graphics, 6, 8, 4, 6, leafDark, pixelSize)
-    this.drawPixelRect(graphics, 22, 8, 4, 6, leafDark, pixelSize)
-    this.drawPixelRect(graphics, 10, 6, 12, 4, leafColor, pixelSize)
-    this.drawPixelRect(graphics, 12, 4, 8, 4, leafLight, pixelSize)
+    // 肩部木瘤 / 树瘤（与干体顺接）
+    this.drawPixelRect(graphics, 6, 24, 4, 6, barkDark, pixelSize)
+    this.drawPixelRect(graphics, 24, 23, 4, 7, barkDark, pixelSize)
+    this.drawPixelRect(graphics, 7, 25, 2, 4, barkLight, pixelSize)
+    this.drawPixelRect(graphics, 24, 24, 2, 4, barkLight, pixelSize)
     
-    // 侧面叶子
-    for (let i = 0; i < 7; i++) {
-      const x = 4 + i * 3
-      this.drawPixelRect(graphics, x, 10, 3, 6, leafColor, pixelSize)
-      if (i % 2 === 0) {
-        this.drawPixelRect(graphics, x + 1, 12, 1, 2, leafLight, pixelSize)
-      }
-    }
+    // 树脸（再下移一点，更融入躯干）
+    this.drawPixelRect(graphics, 15, 35, 1, 1, eyeGlow, pixelSize)
+    this.drawPixelRect(graphics, 19, 35, 1, 1, eyeGlow, pixelSize)
+    this.drawPixelRect(graphics, 15, 35, 1, 1, eye, pixelSize)
+    this.drawPixelRect(graphics, 19, 35, 1, 1, eye, pixelSize)
+    this.drawPixelRect(graphics, 15, 36, 1, 1, 0x000000, pixelSize)
+    this.drawPixelRect(graphics, 19, 36, 1, 1, 0x000000, pixelSize)
+    this.drawPixelRect(graphics, 14, 38, 6, 2, barkDark, pixelSize) // 裂嘴
+    this.drawPixelRect(graphics, 16, 38, 1, 1, barkLight, pixelSize)
     
-    // 树皮纹理和细节
-    this.drawPixelRect(graphics, 11, 20, 2, 16, barkLight, pixelSize)
-    this.drawPixelRect(graphics, 18, 20, 2, 16, barkLight, pixelSize)
-    this.drawPixelRect(graphics, 13, 24, 1, 10, barkDark, pixelSize)
-    this.drawPixelRect(graphics, 17, 24, 1, 10, barkDark, pixelSize)
+    // 腐化核心（纵向光晕）
+    this.drawPixelRect(graphics, 16, 30, 3, 4, core, pixelSize)
+    this.drawPixelRect(graphics, 17, 31, 1, 2, coreGlow, pixelSize)
+    this.drawPixelRect(graphics, 15, 30, 1, 1, coreGlow, pixelSize)
+    this.drawPixelRect(graphics, 20, 30, 1, 1, coreGlow, pixelSize)
     
-    // 苔藓覆盖
-    this.drawPixelRect(graphics, 10, 22, 2, 2, mossColor, pixelSize)
-    this.drawPixelRect(graphics, 19, 26, 2, 2, mossColor, pixelSize)
-    this.drawPixelRect(graphics, 12, 30, 2, 2, mossColor, pixelSize)
-    
-    // 装饰性花朵
-    this.drawPixelRect(graphics, 9, 12, 2, 2, flowerColor, pixelSize)
-    this.drawPixelRect(graphics, 10, 13, 1, 1, flowerCenter, pixelSize)
-    this.drawPixelRect(graphics, 21, 12, 2, 2, flowerColor, pixelSize)
-    this.drawPixelRect(graphics, 22, 13, 1, 1, flowerCenter, pixelSize)
-    
-    // 发光的眼睛
-    // 眼白和发光效果
-    this.drawPixelRect(graphics, 12, 24, 3, 3, eyeGlow, pixelSize)
-    this.drawPixelRect(graphics, 17, 24, 3, 3, eyeGlow, pixelSize)
-    // 主眼颜色
-    this.drawPixelRect(graphics, 13, 25, 2, 2, eyeColor, pixelSize)
-    this.drawPixelRect(graphics, 18, 25, 2, 2, eyeColor, pixelSize)
-    // 瞳孔
-    this.drawPixelRect(graphics, 14, 26, 1, 1, 0x000000, pixelSize)
-    this.drawPixelRect(graphics, 19, 26, 1, 1, 0x000000, pixelSize)
-    
-    // 缠绕的藤蔓
-    this.drawPixelRect(graphics, 4, 20, 4, 2, vineColor, pixelSize)
-    this.drawPixelRect(graphics, 24, 22, 4, 2, vineColor, pixelSize)
-    this.drawPixelRect(graphics, 6, 28, 2, 4, vineColor, pixelSize)
-    this.drawPixelRect(graphics, 24, 28, 2, 4, vineColor, pixelSize)
-    
-    // 复杂的根部系统
-    this.drawPixelRect(graphics, 8, 36, 4, 4, barkColor, pixelSize)
-    this.drawPixelRect(graphics, 20, 36, 4, 4, barkColor, pixelSize)
-    this.drawPixelRect(graphics, 7, 38, 2, 2, barkDark, pixelSize)
-    this.drawPixelRect(graphics, 23, 38, 2, 2, barkDark, pixelSize)
-    this.drawPixelRect(graphics, 9, 40, 6, 2, barkLight, pixelSize)
-    this.drawPixelRect(graphics, 17, 40, 6, 2, barkLight, pixelSize)
+    // 根须（集中竖爪，连在躯干）
+    this.drawPixelRect(graphics, 13, 44, 4, 8, barkDark, pixelSize)
+    this.drawPixelRect(graphics, 19, 44, 4, 8, barkDark, pixelSize)
+    this.drawPixelRect(graphics, 14, 46, 2, 4, barkLight, pixelSize)
+    this.drawPixelRect(graphics, 20, 46, 2, 4, barkLight, pixelSize)
+    this.drawPixelRect(graphics, 13, 52, 2, 2, bark, pixelSize)
+    this.drawPixelRect(graphics, 21, 52, 2, 2, bark, pixelSize)
+    this.drawPixelRect(graphics, 13, 44, 1, 8, barkShadow, pixelSize)
+    this.drawPixelRect(graphics, 22, 44, 1, 8, barkShadow, pixelSize)
+    // 前伸小根
+    this.drawPixelRect(graphics, 12, 51, 2, 1, barkShadow, pixelSize)
+    this.drawPixelRect(graphics, 22, 51, 2, 1, barkShadow, pixelSize)
   }
   
   // 第4关Boss - 冰霜领主
   createBoss4Enemy(graphics, pixelSize, size) {
-    // 增强的颜色调色板
-    const iceColor = 0x00bfff // 深蓝色
-    const iceDark = 0x0080ff   // 深冰蓝色
-    const iceLight = 0x87ceeb  // 天蓝色高光
-    const iceBright = 0xd0f0ff // 亮冰色
-    const crystalColor = 0xb0e0e6 // 水晶色
-    const crystalDark = 0x87cefa   // 深水晶色
-    const crystalLight = 0xe0ffff  // 亮水晶色
-    const eyeColor = 0x00ffff     // 冰蓝色眼睛
-    const eyeGlow = 0xffffff      // 眼睛高光
-    const frostColor = 0x98fb98   // 霜冻色
+    // 冰霜巨人精修版：增加阴影/高光，五官内嵌，块体更立体
+    const ice = 0x1a8dd8
+    const iceDark = 0x0b4d82
+    const iceLight = 0x7fd8ff
+    const iceHighlight = 0xd7f3ff
+    const crystal = 0xa5e2ff
+    const crystalDark = 0x68b6d8
+    const frost = 0xb6ffdf
+    const eye = 0xb8ffff
+    const eyeGlow = 0xffffff
+    const shieldIce = 0x72c8ff
+    const hammerHead = 0x5aa3d8
+    const hammerGlow = 0xb8e8ff
     
-    // 冰晶主体结构
-    // 核心主体（多层次）
-    this.drawPixelRect(graphics, 8, 16, 16, 20, iceColor, pixelSize)
-    this.drawPixelRect(graphics, 6, 20, 20, 12, iceColor, pixelSize)
+    // 方块躯干（层次加深）
+    this.drawPixelRect(graphics, 8, 26, 20, 14, ice, pixelSize)
+    this.drawPixelRect(graphics, 9, 27, 18, 12, iceDark, pixelSize)
+    this.drawPixelRect(graphics, 11, 29, 14, 8, iceLight, pixelSize)
+    this.drawPixelRect(graphics, 10, 38, 16, 2, iceDark, pixelSize)
     
-    // 冰晶层次感 - 外层
-    this.drawPixelRect(graphics, 5, 22, 22, 8, iceDark, pixelSize)
-    this.drawPixelRect(graphics, 7, 18, 18, 16, iceColor, pixelSize)
+    // 冰冠 + 肩甲（增加高光与暗边）
+    this.drawPixelRect(graphics, 6, 12, 22, 6, crystal, pixelSize)
+    this.drawPixelRect(graphics, 8, 10, 18, 4, crystalDark, pixelSize)
+    this.drawPixelRect(graphics, 10, 8, 14, 2, iceLight, pixelSize)
+    this.drawPixelRect(graphics, 6, 12, 2, 6, crystalDark, pixelSize)
+    this.drawPixelRect(graphics, 26, 12, 2, 6, crystalDark, pixelSize)
+    this.drawPixelRect(graphics, 2, 20, 10, 6, crystal, pixelSize)
+    this.drawPixelRect(graphics, 22, 20, 10, 6, crystal, pixelSize)
+    this.drawPixelRect(graphics, 3, 21, 8, 4, crystalDark, pixelSize)
+    this.drawPixelRect(graphics, 23, 21, 8, 4, crystalDark, pixelSize)
     
-    // 冰晶高光和反光
-    this.drawPixelRect(graphics, 10, 18, 3, 3, iceLight, pixelSize)
-    this.drawPixelRect(graphics, 19, 18, 3, 3, iceLight, pixelSize)
-    this.drawPixelRect(graphics, 14, 24, 4, 4, iceBright, pixelSize)
-    this.drawPixelRect(graphics, 13, 20, 2, 2, iceBright, pixelSize)
-    this.drawPixelRect(graphics, 17, 20, 2, 2, iceBright, pixelSize)
+    // 胸口冰核（高光+暗槽）
+    this.drawPixelRect(graphics, 12, 22, 8, 6, iceDark, pixelSize)
+    this.drawPixelRect(graphics, 13, 23, 6, 4, ice, pixelSize)
+    this.drawPixelRect(graphics, 14, 24, 4, 2, iceHighlight, pixelSize)
+    this.drawPixelRect(graphics, 14, 27, 4, 2, crystal, pixelSize)
+    this.drawPixelRect(graphics, 15, 27, 2, 1, eyeGlow, pixelSize)
+    this.drawPixelRect(graphics, 13, 22, 1, 1, iceHighlight, pixelSize)
+    this.drawPixelRect(graphics, 18, 22, 1, 1, iceHighlight, pixelSize)
     
-    // 冰裂纹纹理
-    this.drawPixelRect(graphics, 8, 22, 2, 12, iceDark, pixelSize)
-    this.drawPixelRect(graphics, 22, 22, 2, 12, iceDark, pixelSize)
-    this.drawPixelRect(graphics, 12, 28, 2, 4, iceDark, pixelSize)
-    this.drawPixelRect(graphics, 18, 28, 2, 4, iceDark, pixelSize)
+    // 冰眸（内嵌且带高光）
+    this.drawPixelRect(graphics, 14, 18, 2, 2, eyeGlow, pixelSize)
+    this.drawPixelRect(graphics, 18, 18, 2, 2, eyeGlow, pixelSize)
+    this.drawPixelRect(graphics, 14, 18, 2, 2, eye, pixelSize)
+    this.drawPixelRect(graphics, 18, 18, 2, 2, eye, pixelSize)
+    this.drawPixelRect(graphics, 15, 19, 1, 1, 0x003344, pixelSize)
+    this.drawPixelRect(graphics, 19, 19, 1, 1, 0x003344, pixelSize)
+    this.drawPixelRect(graphics, 14, 18, 1, 1, iceHighlight, pixelSize)
+    this.drawPixelRect(graphics, 18, 18, 1, 1, iceHighlight, pixelSize)
     
-    // 顶部冰刺（更复杂的晶体结构）
-    for (let i = 0; i < 8; i++) {
-      const x = 3 + i * 3
-      const height = 3 + Math.floor(i % 3) // 变化的冰刺高度
-      this.drawPixelRect(graphics, x, 12 - height, 3, height, crystalColor, pixelSize)
-      
-      // 冰刺细节
-      if (i % 2 === 0) {
-        this.drawPixelRect(graphics, x + 1, 12 - height, 1, Math.ceil(height / 2), crystalLight, pixelSize)
-      }
-    }
+    // 左臂冰盾（更厚块）
+    this.drawPixelRect(graphics, 0, 22, 8, 12, shieldIce, pixelSize)
+    this.drawPixelRect(graphics, 1, 23, 6, 10, iceLight, pixelSize)
+    this.drawPixelRect(graphics, 0, 28, 4, 8, crystalDark, pixelSize)
+    this.drawPixelRect(graphics, 2, 30, 2, 4, iceHighlight, pixelSize)
     
-    // 两侧大冰刺
-    // 左侧冰刺
+    // 右臂碎冰锤（锤头一体化）
+    this.drawPixelRect(graphics, 26, 22, 6, 12, iceDark, pixelSize) // 臂
+    this.drawPixelRect(graphics, 27, 24, 5, 10, ice, pixelSize)
+    this.drawPixelRect(graphics, 28, 18, 5, 6, hammerHead, pixelSize) // 锤头
+    this.drawPixelRect(graphics, 29, 17, 3, 2, hammerGlow, pixelSize)
+    this.drawPixelRect(graphics, 28, 21, 5, 2, crystalDark, pixelSize)
+    this.drawPixelRect(graphics, 30, 23, 2, 1, hammerGlow, pixelSize)
+    
+    // 双足与碎冰膝甲
+    this.drawPixelRect(graphics, 10, 34, 5, 9, iceDark, pixelSize)
+    this.drawPixelRect(graphics, 19, 34, 5, 9, iceDark, pixelSize)
+    this.drawPixelRect(graphics, 9, 42, 7, 4, iceLight, pixelSize)
+    this.drawPixelRect(graphics, 18, 42, 7, 4, iceLight, pixelSize)
+    this.drawPixelRect(graphics, 11, 36, 3, 3, crystal, pixelSize)
+    this.drawPixelRect(graphics, 20, 36, 3, 3, crystal, pixelSize)
+    
+    // 身体周围的霜气与裂纹
     for (let i = 0; i < 4; i++) {
-      this.drawPixelRect(graphics, 2, 20 + i * 4, 3, 4, crystalColor, pixelSize)
-      this.drawPixelRect(graphics, 3, 21 + i * 4, 1, 2, crystalLight, pixelSize)
+      this.drawPixelRect(graphics, 8 + i * 4, 20 + i, 2, 2, frost, pixelSize)
+      this.drawPixelRect(graphics, 10 + i * 3, 26 + i, 1, 3, iceHighlight, pixelSize)
     }
-    
-    // 右侧冰刺
-    for (let i = 0; i < 4; i++) {
-      this.drawPixelRect(graphics, 27, 20 + i * 4, 3, 4, crystalColor, pixelSize)
-      this.drawPixelRect(graphics, 28, 21 + i * 4, 1, 2, crystalLight, pixelSize)
-    }
-    
-    // 发光的冰蓝色眼睛
-    // 眼睛底座
-    this.drawPixelRect(graphics, 11, 23, 5, 5, iceDark, pixelSize)
-    this.drawPixelRect(graphics, 16, 23, 5, 5, iceDark, pixelSize)
-    
-    // 眼睛主体
-    this.drawPixelRect(graphics, 12, 24, 3, 3, eyeColor, pixelSize)
-    this.drawPixelRect(graphics, 17, 24, 3, 3, eyeColor, pixelSize)
-    
-    // 眼睛高光和光晕
-    this.drawPixelRect(graphics, 13, 25, 1, 1, eyeGlow, pixelSize)
-    this.drawPixelRect(graphics, 18, 25, 1, 1, eyeGlow, pixelSize)
-    
-    // 眼睛光晕效果
-    this.drawPixelRect(graphics, 11, 22, 1, 7, eyeColor, pixelSize)
-    this.drawPixelRect(graphics, 13, 22, 1, 1, eyeColor, pixelSize)
-    this.drawPixelRect(graphics, 19, 22, 1, 7, eyeColor, pixelSize)
-    this.drawPixelRect(graphics, 17, 22, 1, 1, eyeColor, pixelSize)
-    
-    // 底部冰晶基座
-    this.drawPixelRect(graphics, 10, 36, 4, 4, crystalColor, pixelSize)
-    this.drawPixelRect(graphics, 18, 36, 4, 4, crystalColor, pixelSize)
-    
-    // 底部额外冰晶
-    this.drawPixelRect(graphics, 13, 37, 6, 3, crystalLight, pixelSize)
-    this.drawPixelRect(graphics, 14, 38, 4, 1, iceBright, pixelSize)
-    
-    // 霜冻效果
-    // 身体周围的霜冻
-    this.drawPixelRect(graphics, 9, 14, 2, 2, frostColor, pixelSize)
-    this.drawPixelRect(graphics, 21, 14, 2, 2, frostColor, pixelSize)
-    this.drawPixelRect(graphics, 6, 26, 2, 2, frostColor, pixelSize)
-    this.drawPixelRect(graphics, 24, 26, 2, 2, frostColor, pixelSize)
-    
-    // 冰晶装饰和凸起
-    this.drawPixelRect(graphics, 12, 12, 8, 2, crystalColor, pixelSize)
-    this.drawPixelRect(graphics, 14, 10, 4, 4, crystalLight, pixelSize)
-    
-    // 胸部水晶核心
-    this.drawPixelRect(graphics, 13, 28, 6, 6, crystalLight, pixelSize)
-    this.drawPixelRect(graphics, 14, 29, 4, 4, crystalColor, pixelSize)
-    this.drawPixelRect(graphics, 15, 30, 2, 2, iceBright, pixelSize)
   }
   
   // 第6关Boss - 机械暴君
   createBoss6Enemy(graphics, pixelSize, size) {
-    // 增强的机械颜色方案
-    const metalColor = 0x8b0000 // 深红色
-    const metalDark = 0x5a0000   // 深暗红
-    const metalLight = 0xff4500  // 橙红色
-    const armorColor = 0x444444  // 深灰色装甲
-    const armorLight = 0x666666  // 浅灰色装甲
-    const eyeColor = 0xff0000    // 红色眼睛
-    const energyColor = 0xffff00 // 黄色能量
-    const energyCore = 0xff8800  // 橙色能量核心
-    const gunMetal = 0x333333    // 枪灰色
-    const detailColor = 0x222222 // 细节颜色
+    // 屠戮机将精修：加阴影/高光，单眼更内嵌，武器块体更厚
+    const armor = 0x4c0f0f
+    const armorDark = 0x2b0707
+    const armorLight = 0x7b1a1a
+    const metal = 0x2f2f2f
+    const metalLight = 0x555555
+    const accent = 0xff2e2e
+    const accentGlow = 0xff8d8d
+    const eye = 0xffe45c
+    const cabling = 0x1a1a1a
+    const core = 0xff6600
+    const coreGlow = 0xfff0c2
+    const saw = 0xdedede
+    const sawDark = 0x9a9a9a
+    const rocket = 0x303030
+    const rocketTip = 0xffaa33
     
-    // 主体框架（机械装甲）
-    this.drawPixelRect(graphics, 6, 12, 20, 24, metalColor, pixelSize) // 主体躯干
-    this.drawPixelRect(graphics, 4, 18, 24, 16, metalColor, pixelSize) // 加宽的中部
+    // 方块躯干（厚重+层次）
+    this.drawPixelRect(graphics, 6, 28, 22, 14, armor, pixelSize)
+    this.drawPixelRect(graphics, 7, 29, 20, 12, armorDark, pixelSize)
+    this.drawPixelRect(graphics, 9, 31, 16, 8, armorLight, pixelSize)
+    this.drawPixelRect(graphics, 8, 40, 18, 2, armorDark, pixelSize)
     
-    // 多层装甲板设计
-    this.drawPixelRect(graphics, 6, 10, 20, 6, armorColor, pixelSize)  // 肩甲
-    this.drawPixelRect(graphics, 8, 8, 16, 2, armorLight, pixelSize)   // 顶部装甲
-    this.drawPixelRect(graphics, 5, 14, 22, 4, armorColor, pixelSize)  // 中部装甲
-    this.drawPixelRect(graphics, 7, 16, 18, 2, armorLight, pixelSize)  // 中部装甲高光
+    // 头盔与护颚（块状+暗边）
+    this.drawPixelRect(graphics, 8, 8, 16, 7, metal, pixelSize)
+    this.drawPixelRect(graphics, 10, 6, 12, 3, metalLight, pixelSize)
+    this.drawPixelRect(graphics, 9, 15, 14, 2, cabling, pixelSize)
+    this.drawPixelRect(graphics, 10, 16, 12, 2, armorDark, pixelSize)
+    this.drawPixelRect(graphics, 8, 8, 2, 7, metalLight, pixelSize)
+    this.drawPixelRect(graphics, 22, 8, 2, 7, metalLight, pixelSize)
     
-    // 机械关节和细节
-    this.drawPixelRect(graphics, 8, 14, 2, 2, gunMetal, pixelSize)     // 左肩部关节
-    this.drawPixelRect(graphics, 22, 14, 2, 2, gunMetal, pixelSize)    // 右肩部关节
-    this.drawPixelRect(graphics, 9, 20, 2, 2, gunMetal, pixelSize)     // 左肘部关节
-    this.drawPixelRect(graphics, 21, 20, 2, 2, gunMetal, pixelSize)    // 右肘部关节
-    this.drawPixelRect(graphics, 11, 38, 2, 2, gunMetal, pixelSize)    // 左膝部关节
-    this.drawPixelRect(graphics, 19, 38, 2, 2, gunMetal, pixelSize)    // 右膝部关节
+    // 单眼传感器（更小更深，带高光）
+    this.drawPixelRect(graphics, 14, 12, 2, 2, accentGlow, pixelSize)
+    this.drawPixelRect(graphics, 14, 12, 2, 2, eye, pixelSize)
+    this.drawPixelRect(graphics, 15, 13, 1, 1, 0x000000, pixelSize)
+    this.drawPixelRect(graphics, 14, 12, 1, 1, coreGlow, pixelSize)
     
-    // 发光的眼睛和传感器
-    this.drawPixelRect(graphics, 10, 18, 2, 2, 0x440000, pixelSize)    // 左眼阴影
-    this.drawPixelRect(graphics, 20, 18, 2, 2, 0x440000, pixelSize)    // 右眼阴影
-    this.drawPixelRect(graphics, 11, 19, 3, 3, eyeColor, pixelSize)    // 左眼睛
-    this.drawPixelRect(graphics, 18, 19, 3, 3, eyeColor, pixelSize)    // 右眼睛
-    this.drawPixelRect(graphics, 12, 20, 1, 1, 0xffffff, pixelSize)    // 左眼高光
-    this.drawPixelRect(graphics, 19, 20, 1, 1, 0xffffff, pixelSize)    // 右眼高光
+    // 能量核心与装甲胸口（中央槽）
+    this.drawPixelRect(graphics, 12, 24, 8, 6, armorDark, pixelSize)
+    this.drawPixelRect(graphics, 13, 25, 6, 4, core, pixelSize)
+    this.drawPixelRect(graphics, 14, 26, 4, 2, coreGlow, pixelSize)
+    this.drawPixelRect(graphics, 10, 22, 12, 2, armorLight, pixelSize)
     
-    // 增强的能量核心系统
-    this.drawPixelRect(graphics, 12, 22, 8, 8, 0x440000, pixelSize)    // 核心阴影
-    this.drawPixelRect(graphics, 13, 23, 6, 6, energyCore, pixelSize)  // 核心主体
-    this.drawPixelRect(graphics, 14, 24, 4, 4, energyColor, pixelSize) // 核心能量
-    this.drawPixelRect(graphics, 15, 25, 2, 2, 0xffffff, pixelSize)    // 核心高光
+    // 左臂链锯（厚块+齿亮点）
+    this.drawPixelRect(graphics, 0, 22, 8, 12, metal, pixelSize)
+    this.drawPixelRect(graphics, 1, 24, 7, 10, armorDark, pixelSize)
+    this.drawPixelRect(graphics, -1, 32, 7, 6, saw, pixelSize)
+    this.drawPixelRect(graphics, 0, 33, 5, 4, sawDark, pixelSize)
+    for (let i = 0; i < 3; i++) {
+      this.drawPixelRect(graphics, -1, 32 + i * 2, 1, 1, accent, pixelSize)
+    }
+    this.drawPixelRect(graphics, 1, 33, 1, 1, 0xffffff, pixelSize)
     
-    // 武器系统 - 左臂激光炮
-    this.drawPixelRect(graphics, 0, 22, 6, 8, gunMetal, pixelSize)     // 左炮管
-    this.drawPixelRect(graphics, 0, 24, 4, 4, energyColor, pixelSize)  // 左炮能量
-    this.drawPixelRect(graphics, 2, 23, 2, 2, 0xffffff, pixelSize)     // 左炮高光
+    // 右臂火箭炮（厚块+喷口亮点）
+    this.drawPixelRect(graphics, 26, 22, 8, 12, metal, pixelSize)
+    this.drawPixelRect(graphics, 27, 24, 7, 10, armorDark, pixelSize)
+    this.drawPixelRect(graphics, 28, 32, 6, 6, rocket, pixelSize)
+    this.drawPixelRect(graphics, 31, 33, 2, 4, rocketTip, pixelSize)
+    this.drawPixelRect(graphics, 29, 33, 2, 2, accentGlow, pixelSize)
+    this.drawPixelRect(graphics, 30, 33, 1, 1, 0xffffff, pixelSize)
     
-    // 武器系统 - 右臂导弹发射器
-    this.drawPixelRect(graphics, 26, 20, 6, 12, gunMetal, pixelSize)   // 右发射器
-    this.drawPixelRect(graphics, 27, 22, 2, 2, detailColor, pixelSize) // 导弹细节1
-    this.drawPixelRect(graphics, 27, 26, 2, 2, detailColor, pixelSize) // 导弹细节2
-    this.drawPixelRect(graphics, 29, 22, 2, 2, detailColor, pixelSize) // 导弹细节3
-    this.drawPixelRect(graphics, 29, 26, 2, 2, detailColor, pixelSize) // 导弹细节4
+    // 外露能源管线
+    this.drawPixelRect(graphics, 8, 24, 3, 8, cabling, pixelSize)
+    this.drawPixelRect(graphics, 23, 24, 3, 8, cabling, pixelSize)
+    this.drawPixelRect(graphics, 9, 25, 1, 6, accent, pixelSize)
+    this.drawPixelRect(graphics, 24, 25, 1, 6, accent, pixelSize)
     
-    // 机械腿部增强
-    this.drawPixelRect(graphics, 10, 36, 4, 10, metalColor, pixelSize) // 左大腿
-    this.drawPixelRect(graphics, 18, 36, 4, 10, metalColor, pixelSize) // 右大腿
-    this.drawPixelRect(graphics, 9, 46, 6, 4, armorColor, pixelSize)   // 左小腿
-    this.drawPixelRect(graphics, 17, 46, 6, 4, armorColor, pixelSize)  // 右小腿
-    this.drawPixelRect(graphics, 11, 50, 2, 2, energyColor, pixelSize) // 左足能量
-    this.drawPixelRect(graphics, 19, 50, 2, 2, energyColor, pixelSize) // 右足能量
+    // 厚重双腿与踏板
+    this.drawPixelRect(graphics, 10, 34, 5, 10, armorDark, pixelSize)
+    this.drawPixelRect(graphics, 19, 34, 5, 10, armorDark, pixelSize)
+    this.drawPixelRect(graphics, 9, 42, 7, 4, metal, pixelSize)
+    this.drawPixelRect(graphics, 18, 42, 7, 4, metal, pixelSize)
+    this.drawPixelRect(graphics, 11, 44, 3, 2, accent, pixelSize)
+    this.drawPixelRect(graphics, 20, 44, 3, 2, accent, pixelSize)
     
-    // 背部推进器
-    this.drawPixelRect(graphics, 6, 26, 3, 6, gunMetal, pixelSize)     // 左推进器
-    this.drawPixelRect(graphics, 23, 26, 3, 6, gunMetal, pixelSize)    // 右推进器
-    this.drawPixelRect(graphics, 7, 28, 1, 2, energyColor, pixelSize)  // 左推进器能量
-    this.drawPixelRect(graphics, 24, 28, 1, 2, energyColor, pixelSize) // 右推进器能量
+    // 背部推进器与灯条
+    this.drawPixelRect(graphics, 6, 24, 4, 8, metal, pixelSize)
+    this.drawPixelRect(graphics, 22, 24, 4, 8, metal, pixelSize)
+    this.drawPixelRect(graphics, 7, 26, 2, 4, accentGlow, pixelSize)
+    this.drawPixelRect(graphics, 23, 26, 2, 4, accentGlow, pixelSize)
     
-    // 表面细节和纹理
-    this.drawPixelRect(graphics, 8, 28, 2, 2, detailColor, pixelSize)  // 左细节
-    this.drawPixelRect(graphics, 22, 28, 2, 2, detailColor, pixelSize) // 右细节
-    this.drawPixelRect(graphics, 12, 32, 2, 2, detailColor, pixelSize) // 中部细节1
-    this.drawPixelRect(graphics, 18, 32, 2, 2, detailColor, pixelSize) // 中部细节2
-    this.drawPixelRect(graphics, 10, 34, 12, 2, metalDark, pixelSize)  // 腹部细节
-    
-    // 金属高光和磨损效果
-    this.drawPixelRect(graphics, 9, 14, 2, 2, metalLight, pixelSize)   // 左肩高光
-    this.drawPixelRect(graphics, 21, 14, 2, 2, metalLight, pixelSize)  // 右肩高光
-    this.drawPixelRect(graphics, 10, 22, 2, 2, metalLight, pixelSize)  // 左胸高光
-    this.drawPixelRect(graphics, 20, 22, 2, 2, metalLight, pixelSize)  // 右胸高光
+    // 伤痕和高光
+    for (let i = 0; i < 3; i++) {
+      this.drawPixelRect(graphics, 10 + i * 4, 18 + i, 2, 2, metalLight, pixelSize)
+    }
   }
 
   createScarabEnemy(graphics, pixelSize, size) {
@@ -2285,22 +2235,33 @@ export class Enemy extends Phaser.Physics.Arcade.Sprite {
           this.lastStealthTime = 0
         }
       }
-      // 隐身持续时间 + 闪烁显形（不可完全透明）
+      // 隐身持续时间 + 周期性强制显形
       if (this.isStealthed) {
         this.stealthTimer += deltaTime
-        const flickerCycle = 1800
-        const flicker = this.stealthTimer % flickerCycle
-        // 显形时间更长且完全不透明，隐身阶段也保持可见度
-        const alpha = flicker < 1300 ? 1 : 0.65
+        this.stealthRevealTimer += deltaTime
+
+        const interval = this.stealthRevealInterval || 2000
+        const duration = this.stealthRevealDuration || 450
+        const inReveal = (this.stealthRevealTimer % interval) < duration
+        const alpha = inReveal ? 1 : this.stealthHiddenAlpha || 0.25
         this.setAlpha(alpha)
         this.setVisible(true)
         // 显形时加描边，进一步提示位置
         if (this.setStrokeStyle) {
           if (alpha >= 1) {
-            this.setStrokeStyle(2, 0xff00ff, 0.9)
+            this.setStrokeStyle(3, 0xff66ff, 1)
           } else {
-            this.setStrokeStyle(1, 0xff00ff, 0.65)
+            this.setStrokeStyle(2, 0xff66ff, 0.8)
           }
+        }
+        // 显形时打一个脉冲，避免玩家完全丢失位置
+        if (inReveal) {
+          if (!this._stealthPingActive) {
+            this.createStealthPing()
+            this._stealthPingActive = true
+          }
+        } else {
+          this._stealthPingActive = false
         }
         if (this.stealthTimer >= this.stealthDuration + 400) {
           // 隐身持续时间延长的同时，保证最终现身
@@ -4865,6 +4826,8 @@ export class Enemy extends Phaser.Physics.Arcade.Sprite {
   activateStealth() {
     this.isStealthed = true
     this.stealthTimer = 0
+    this.stealthRevealTimer = 0
+    this._stealthPingActive = false
     this.setAlpha(0.9) // 初始隐身保持较高可见度
     this.setVisible(true)
     this.setTint(0x706fd3)
@@ -4886,8 +4849,10 @@ export class Enemy extends Phaser.Physics.Arcade.Sprite {
   deactivateStealth() {
     this.isStealthed = false
     this.stealthTimer = 0
+    this.stealthRevealTimer = 0
     this.setAlpha(1)
     this.clearTint()
+    this._stealthPingActive = false
     
     // 现身特效
     const revealEffect = this.scene.add.circle(this.x, this.y, 30, 0xff00ff, 0.7)
@@ -4898,6 +4863,29 @@ export class Enemy extends Phaser.Physics.Arcade.Sprite {
       alpha: 0,
       duration: 400,
       onComplete: () => revealEffect.destroy()
+    })
+  }
+
+  createStealthPing() {
+    if (!this.scene) return
+    const ring = this.scene.add.circle(this.x, this.y, 18, 0xff00ff, 0.3)
+    ring.setDepth(11)
+    // 额外在头顶生成一个更大的淡色圈，方便远距离识别
+    const ring2 = this.scene.add.circle(this.x, this.y - 12, 14, 0xffa8ff, 0.22)
+    ring2.setDepth(11)
+    this.scene.tweens.add({
+      targets: ring,
+      scale: 2.6,
+      alpha: 0,
+      duration: 480,
+      onComplete: () => ring.destroy()
+    })
+    this.scene.tweens.add({
+      targets: ring2,
+      scale: 2.1,
+      alpha: 0,
+      duration: 520,
+      onComplete: () => ring2.destroy()
     })
   }
   
